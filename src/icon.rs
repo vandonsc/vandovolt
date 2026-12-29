@@ -47,15 +47,35 @@ pub unsafe fn create_sized_colored(
     output: i32,
     normal: u32,
 ) -> HICON {
-    let size = output * SUPERSAMPLE;
+    let output = output.clamp(16, 256);
+    let Some(size) = output.checked_mul(SUPERSAMPLE) else {
+        return null_mut();
+    };
+    let Some(source_len) = (size as usize).checked_mul(size as usize) else {
+        return null_mut();
+    };
+    let Some(target_len) = (output as usize).checked_mul(output as usize) else {
+        return null_mut();
+    };
     let screen = GetDC(null_mut());
+    if screen.is_null() {
+        return null_mut();
+    }
     let mut source_bits = null_mut();
     let source = dib(screen, size, &mut source_bits);
-    if source.is_null() {
+    if source.is_null() || source_bits.is_null() {
+        if !source.is_null() {
+            DeleteObject(source as _);
+        }
         ReleaseDC(null_mut(), screen);
         return null_mut();
     }
     let dc = CreateCompatibleDC(screen);
+    if dc.is_null() {
+        DeleteObject(source as _);
+        ReleaseDC(null_mut(), screen);
+        return null_mut();
+    }
     let old_bitmap = SelectObject(dc, source as _);
     SetBkMode(dc, TRANSPARENT as i32);
     let icon_color = color(level, normal);
@@ -63,7 +83,11 @@ pub unsafe fn create_sized_colored(
     // Approximately two physical pixels after downsampling: deliberately bold,
     // like Fluent/Lucide tray glyphs, instead of a fragile hairline.
     let pen = CreatePen(PS_SOLID, (size / 8).max(SUPERSAMPLE * 2), icon_color);
-    let old_pen = SelectObject(dc, pen as _);
+    let old_pen = if !pen.is_null() {
+        SelectObject(dc, pen as _)
+    } else {
+        null_mut()
+    };
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     match style {
         Style::Percent => draw_percent(dc, size, level, true),
@@ -75,13 +99,18 @@ pub unsafe fn create_sized_colored(
         Style::Gauge => draw_integrated_gauge(dc, glyph, size, level, gauge_fill(level)),
     }
     SelectObject(dc, old_brush);
-    SelectObject(dc, old_pen);
+    if !old_pen.is_null() {
+        SelectObject(dc, old_pen);
+    }
     SelectObject(dc, old_bitmap);
-    DeleteObject(pen as _);
+    if !pen.is_null() {
+        DeleteObject(pen as _);
+    }
     DeleteDC(dc);
 
-    let source_pixels =
-        std::slice::from_raw_parts_mut(source_bits as *mut u32, (size * size) as usize);
+    // SAFETY: `CreateDIBSection` succeeded with 32-bpp top-down DIB of `size x size`,
+    // returning a valid, 4-byte-aligned non-null `source_bits` buffer of `source_len` u32s.
+    let source_pixels = std::slice::from_raw_parts_mut(source_bits as *mut u32, source_len);
     for pixel in source_pixels.iter_mut() {
         if *pixel & 0x00ff_ffff != 0 {
             *pixel |= 0xff00_0000;
@@ -90,12 +119,16 @@ pub unsafe fn create_sized_colored(
     let mut target_bits = null_mut();
     let target = dib(screen, output, &mut target_bits);
     ReleaseDC(null_mut(), screen);
-    if target.is_null() {
+    if target.is_null() || target_bits.is_null() {
+        if !target.is_null() {
+            DeleteObject(target as _);
+        }
         DeleteObject(source as _);
         return null_mut();
     }
-    let target_pixels =
-        std::slice::from_raw_parts_mut(target_bits as *mut u32, (output * output) as usize);
+    // SAFETY: `CreateDIBSection` succeeded with 32-bpp top-down DIB of `output x output`,
+    // returning a valid, 4-byte-aligned non-null `target_bits` buffer of `target_len` u32s.
+    let target_pixels = std::slice::from_raw_parts_mut(target_bits as *mut u32, target_len);
     for y in 0..output {
         for x in 0..output {
             let mut a = 0u32;
@@ -118,6 +151,11 @@ pub unsafe fn create_sized_colored(
         }
     }
     let mask = CreateBitmap(output, output, 1, 1, null_mut());
+    if mask.is_null() {
+        DeleteObject(target as _);
+        DeleteObject(source as _);
+        return null_mut();
+    }
     let info = ICONINFO {
         fIcon: 1,
         xHotspot: 0,

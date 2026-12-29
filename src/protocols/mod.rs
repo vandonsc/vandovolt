@@ -120,4 +120,25 @@ mod tests {
         assert!(find(0x054c, 0x0ce6, 0x000c, 1).is_none());
         assert!(find(0x046d, 0xc547, 0xff00, 1).is_none());
     }
+
+    #[test]
+    fn parsers_handle_malformed_and_adversarial_reports_without_panicking() {
+        let samples: &[&[u8]] = &[
+            &[],
+            &[0x00],
+            &[0xff],
+            &[0x01; 64],
+            &[0x31; 78],
+            &[0x11; 78],
+            &[0x30; 64],
+            &[0xff; 256],
+        ];
+        for sample in samples {
+            let _ = dualsense::parse_report(sample);
+            let _ = dualshock4::parse_report(sample);
+            let _ = nintendo_switch::parse_report(sample);
+            let _ = logitech_hidpp::parse_unified_battery(sample);
+            let _ = logitech_hidpp::parse_battery_status(sample);
+        }
+    }
 }

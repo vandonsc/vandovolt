@@ -21,7 +21,10 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+    System::{
+        LibraryLoader::{GetModuleHandleW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32},
+        Threading::CreateMutexW,
+    },
     UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
 };
 
@@ -906,6 +909,8 @@ unsafe fn close_legacy_instance() {
 
 fn main() {
     unsafe {
+        // Defense in depth: restrict implicit/dynamic DLL resolution to Windows System32.
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let mutex_name = w(SINGLE_INSTANCE_MUTEX);
         let mutex = CreateMutexW(null(), 0, mutex_name.as_ptr());

@@ -19,7 +19,7 @@ Legenda de status:
 | 03 | Arquitetura dinâmica e extensível | **Concluída** |
 | 04 | Suporte amplo a controles | **Concluída** |
 | 05 | Compatibilidade com outros periféricos | **Concluída** |
-| 06 | Auditoria e hardening de segurança | **Pendente** |
+| 06 | Auditoria e hardening de segurança | **Concluída** |
 | 07 | Desempenho e confiabilidade | **Pendente** |
 | 08 | Preparação para publicação no GitHub | **Pendente** |
 | 09 | Auditoria final independente | **Pendente** |
@@ -103,11 +103,17 @@ Legenda de status:
 ---
 
 ### ETAPA 06 — Auditoria e hardening de segurança
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Auditar e minimizar todos os blocos `unsafe`, validar todos os retornos/ponteiros Win32/GDI/GDI+, entradas HID/Bluetooth, limites de `config.ini`, timeouts, concorrência (eliminação de panics por lock poisoning e deadlocks), vazamentos de handles/GDI, carregamento de DLLs, permissões e inicialização automática.
-  - Executar `cargo audit` e `cargo deny check`.
-  - Criar `SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/SECURITY_ARCHITECTURE.md` e `docs/SECURITY_AUDIT.md`.
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Auditoria completa de todos os blocos `unsafe`, ponteiros, buffers, entradas HID/Bluetooth/INI, timeouts, concorrência/deadlocks, carregamento de DLLs, permissões, inicialização automática e dependências (`Cargo.lock`).
+  - Hardening aplicado:
+    - `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` no início de `main()` (complementando `LOAD_LIBRARY_SEARCH_SYSTEM32` em `xinput.rs` e `bt_battery.rs`).
+    - Manifesto Win32 incorporado via `build.rs` com `requestedExecutionLevel level="asInvoker" uiAccess="false"` e PerMonitorV2.
+    - Validação de dimensões (`16..=256`), `checked_mul`, checagens de nulidade de handles/ponteiros GDI/GDI+ e liberação determinística em todos os retornos antecipados em `src/icon.rs` e `src/panel.rs` (com fallback `window_dpi() -> 96` e comentários `// SAFETY:`).
+  - Adicionados testes de segurança contra relatórios malformados/truncados/adversariais (`src/protocols/mod.rs`) e IDs com path traversal / caracteres de controle (`src/config.rs`), elevando a suíte para 27 testes automatizados.
+  - Criados `SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/SECURITY_ARCHITECTURE.md` e `docs/SECURITY_AUDIT.md`.
+- **Observações / Pendências registradas para acompanhamento:**
+  - `cargo-audit` e `cargo-deny` não estão instalados localmente (`exit 101`); a auditoria automatizada de CVEs/licenças será integrada ao GitHub Actions na Etapa 08 e deverá ser validada na Etapa 09.
 
 ---
 

@@ -509,6 +509,26 @@ mod tests {
     }
 
     #[test]
+    fn config_parser_rejects_traversal_and_control_char_device_ids() {
+        let mut config = Config {
+            style: Style::IconPercent,
+            interval_minutes: 5,
+            start_with_windows: false,
+            alerts: true,
+            hover_panel: true,
+        };
+        let mut prefs = Vec::new();
+        parse_ini(
+            "device...\\evil.visible=false\ndevice.a/b.alerts=false\ndevice.ctrl\x00id.visible=false\ninterval=-5\nstyle=../../x\n",
+            &mut config,
+            &mut prefs,
+        );
+        assert!(prefs.is_empty());
+        assert_eq!(config.interval_minutes, 5);
+        assert_eq!(config.style, Style::IconPercent);
+    }
+
+    #[test]
     fn legacy_migration_preserves_source_and_never_overwrites_current() {
         let root = unique_temp_dir("migration");
         let legacy = root.join("PeripheralBattery").join("config.ini");

@@ -115,8 +115,16 @@ static GDIPLUS_TOKEN: Mutex<usize> = Mutex::new(0);
 fn w(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
+unsafe fn window_dpi(hwnd: HWND) -> i32 {
+    let dpi = GetDpiForWindow(hwnd) as i32;
+    if dpi > 0 {
+        dpi
+    } else {
+        96
+    }
+}
 unsafe fn scale(hwnd: HWND, value: i32) -> i32 {
-    (value * GetDpiForWindow(hwnd) as i32 + 48) / 96
+    (value * window_dpi(hwnd) + 48) / 96
 }
 
 fn light_theme() -> bool {
@@ -314,10 +322,26 @@ fn palette(light: bool, level: Option<TrayLevel>) -> Palette {
 unsafe fn paint(hwnd: HWND) {
     let mut ps: PAINTSTRUCT = zeroed();
     let target = BeginPaint(hwnd, &mut ps);
+    if target.is_null() {
+        return;
+    }
     let mut client: RECT = zeroed();
     GetClientRect(hwnd, &mut client);
+    if client.right <= 0 || client.bottom <= 0 {
+        EndPaint(hwnd, &ps);
+        return;
+    }
     let memory = CreateCompatibleDC(target);
+    if memory.is_null() {
+        EndPaint(hwnd, &ps);
+        return;
+    }
     let bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
+    if bitmap.is_null() {
+        DeleteDC(memory);
+        EndPaint(hwnd, &ps);
+        return;
+    }
     let old_bitmap = SelectObject(memory, bitmap as _);
     let mut graphics: *mut GpGraphics = null_mut();
     if GdipCreateFromHDC(memory, &mut graphics) == 0 {
@@ -647,6 +671,9 @@ unsafe fn solid(color: u32) -> *mut GpSolidFill {
 unsafe fn rounded_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> *mut GpPath {
     let mut path = null_mut();
     GdipCreatePath(FillModeAlternate, &mut path);
+    if path.is_null() {
+        return null_mut();
+    }
     let diameter = radius * 2.0;
     GdipAddPathArc(path, x, y, diameter, diameter, 180.0, 90.0);
     GdipAddPathArc(
@@ -698,15 +725,22 @@ unsafe fn fill_round(
         height,
         radius.min(width / 2.0).min(height / 2.0),
     );
+    if path.is_null() {
+        return;
+    }
     let brush = solid(color);
-    GdipFillPath(graphics, brush as *mut GpBrush, path);
-    GdipDeleteBrush(brush as *mut GpBrush);
+    if !brush.is_null() {
+        GdipFillPath(graphics, brush as *mut GpBrush, path);
+        GdipDeleteBrush(brush as *mut GpBrush);
+    }
     GdipDeletePath(path);
 }
 unsafe fn fill_ellipse(graphics: *mut GpGraphics, x: f32, y: f32, size: f32, color: u32) {
     let brush = solid(color);
-    GdipFillEllipse(graphics, brush as *mut GpBrush, x, y, size, size);
-    GdipDeleteBrush(brush as *mut GpBrush);
+    if !brush.is_null() {
+        GdipFillEllipse(graphics, brush as *mut GpBrush, x, y, size, size);
+        GdipDeleteBrush(brush as *mut GpBrush);
+    }
 }
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_text(
@@ -732,27 +766,29 @@ unsafe fn draw_text(
         return;
     }
     let mut font = null_mut();
-    let dpi = GetDpiForWindow(hwnd) as f32 / 96.0;
+    let dpi = window_dpi(hwnd) as f32 / 96.0;
     GdipCreateFont(family, size * dpi, style, UnitPixel, &mut font);
     if !font.is_null() {
         let brush = solid(color);
-        let value = w(value);
-        let layout = RectF {
-            X: x,
-            Y: y,
-            Width: scale(hwnd, 250) as f32,
-            Height: scale(hwnd, 48) as f32,
-        };
-        GdipDrawString(
-            graphics,
-            value.as_ptr(),
-            (value.len() - 1) as i32,
-            font,
-            &layout,
-            null(),
-            brush as *mut GpBrush,
-        );
-        GdipDeleteBrush(brush as *mut GpBrush);
+        if !brush.is_null() {
+            let value = w(value);
+            let layout = RectF {
+                X: x,
+                Y: y,
+                Width: scale(hwnd, 250) as f32,
+                Height: scale(hwnd, 48) as f32,
+            };
+            GdipDrawString(
+                graphics,
+                value.as_ptr(),
+                (value.len() - 1) as i32,
+                font,
+                &layout,
+                null(),
+                brush as *mut GpBrush,
+            );
+            GdipDeleteBrush(brush as *mut GpBrush);
+        }
         GdipDeleteFont(font);
     }
     GdipDeleteFontFamily(family);
