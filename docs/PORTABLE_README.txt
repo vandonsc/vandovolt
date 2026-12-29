@@ -32,7 +32,7 @@ ENGLISH
    - VandoVolt.exe is currently NOT digitally signed (Authenticode).
      Windows SmartScreen may show an "Unknown publisher" prompt.
    - You can verify the ZIP file integrity in PowerShell using:
-       Get-FileHash .\VandoVolt-v0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+       Get-FileHash .\VandoVolt-v0.1.0-beta.2-windows-x64.zip -Algorithm SHA256
      and comparing the result against SHA256SUMS.txt from the same release.
    - Note: SHA-256 checksums verify file integrity against corruption,
      but do NOT replace a digital signature or guarantee publisher identity.
@@ -79,7 +79,7 @@ PORTUGUES (BRASIL)
    - O VandoVolt.exe atualmente NAO possui assinatura digital (Authenticode).
      O Windows SmartScreen pode exibir aviso de editor desconhecido.
    - Voce pode verificar a integridade do ZIP no PowerShell com:
-       Get-FileHash .\VandoVolt-v0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+       Get-FileHash .\VandoVolt-v0.1.0-beta.2-windows-x64.zip -Algorithm SHA256
      comparando o hash com o arquivo SHA256SUMS.txt da mesma release.
    - Importante: checksums SHA-256 verificam a integridade do arquivo,
      mas NAO substituem assinatura digital nem garantem autenticidade da origem.

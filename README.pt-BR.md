@@ -44,10 +44,10 @@ Baixe a versão portátil compilada para Windows x64 diretamente em **GitHub Rel
 
 ### Como Baixar, Extrair e Usar
 
-1. Baixe `VandoVolt-v0.1.0-beta.1-windows-x64.zip` e `SHA256SUMS.txt` na página oficial de Releases.
+1. Baixe `VandoVolt-v0.1.0-beta.2-windows-x64.zip` e `SHA256SUMS.txt` na página oficial de Releases.
 2. *(Recomendado)* Verifique a integridade do arquivo ZIP no PowerShell:
    ```powershell
-   Get-FileHash .\VandoVolt-v0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\VandoVolt-v0.1.0-beta.2-windows-x64.zip -Algorithm SHA256
    ```
    Compare o hash exibido com o conteúdo de `SHA256SUMS.txt`.
 3. Extraia o ZIP em qualquer pasta de sua preferência (por exemplo, `%LOCALAPPDATA%\VandoVolt`).

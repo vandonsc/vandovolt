@@ -44,10 +44,10 @@ Download the latest portable Windows x64 build directly from **GitHub Releases**
 
 ### How to Install & Run (Portable)
 
-1. Download `VandoVolt-v0.1.0-beta.1-windows-x64.zip` and `SHA256SUMS.txt` from the official Releases page.
+1. Download `VandoVolt-v0.1.0-beta.2-windows-x64.zip` and `SHA256SUMS.txt` from the official Releases page.
 2. *(Recommended)* Verify the ZIP file integrity in PowerShell:
    ```powershell
-   Get-FileHash .\VandoVolt-v0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+   Get-FileHash .\VandoVolt-v0.1.0-beta.2-windows-x64.zip -Algorithm SHA256
    ```
    Compare the output hash against `SHA256SUMS.txt`.
 3. Extract the ZIP to any folder of your choice (for example, `%LOCALAPPDATA%\VandoVolt`).

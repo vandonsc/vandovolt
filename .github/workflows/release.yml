@@ -102,6 +102,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ needs.build-and-verify.outputs.tag }}
       IS_PRERELEASE: ${{ needs.build-and-verify.outputs.prerelease }}
       ZIP_NAME: ${{ needs.build-and-verify.outputs.zip_name }}
@@ -132,36 +133,42 @@ jobs:
           $title = "VandoVolt $env:RELEASE_TAG — Windows x64"
           $notesFile = "release-notes.md"
           $checksumLine = (Get-Content $sumsPath -Raw).Trim()
-          @"
-          ## $title
+          $template = @'
+          ## __TITLE__
 
           Portable Windows 11 x64 distribution of **VandoVolt** — no Rust, Cargo, or Visual Studio installation required.
 
           ### Included Files
-          - \`$env:ZIP_NAME\` (contains \`VandoVolt.exe\`, \`README.txt\`, \`LICENSE\`, and \`THIRD_PARTY_NOTICES.md\`)
-          - \`SHA256SUMS.txt\`
+          - `__ZIP_NAME__` (contains `VandoVolt.exe`, `README.txt`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`)
+          - `SHA256SUMS.txt`
 
           ### Quick Start
-          1. Download and extract \`$env:ZIP_NAME\` to any folder (e.g. \`%LOCALAPPDATA%\VandoVolt\`).
-          2. Run \`VandoVolt.exe\` (no administrator privileges required).
+          1. Download and extract `__ZIP_NAME__` to any folder (e.g. `%LOCALAPPDATA%\VandoVolt`).
+          2. Run `VandoVolt.exe` (no administrator privileges required).
           3. Right-click any tray icon to configure display style, polling interval, language (English / Português), per-device options, or **Start with Windows**.
 
           ### Integrity Verification (PowerShell)
-          \`\`\`powershell
-          Get-FileHash .\$env:ZIP_NAME -Algorithm SHA256
-          \`\`\`
-          Expected \`SHA256SUMS.txt\`:
-          \`\`\`text
-          $checksumLine
-          \`\`\`
+          ```powershell
+          Get-FileHash .\__ZIP_NAME__ -Algorithm SHA256
+          ```
+          Expected `SHA256SUMS.txt`:
+          ```text
+          __CHECKSUM__
+          ```
 
-          > **Security notice:** \`VandoVolt.exe\` is currently **not digitally signed** (Authenticode), so Windows SmartScreen may display an unknown publisher warning. SHA-256 checksums verify file integrity against corruption but do **not** replace a digital signature or guarantee origin authenticity.
+          > **Security notice:** `VandoVolt.exe` is currently **not digitally signed** (Authenticode), so Windows SmartScreen may display an unknown publisher warning. SHA-256 checksums verify file integrity against corruption but do **not** replace a digital signature or guarantee origin authenticity.
 
           ### Compatibility Note
           - **Tested on real hardware:** HyperX Cloud III Wireless, NZXT Lift Elite Wireless.
           - **Implemented protocols (awaiting broader hardware validation):** Bluetooth Battery Service, Logitech HID++ 2.0, XInput controllers, passive Sony DualSense/DualShock 4, passive Nintendo Switch Pro/Joy-Con.
-          - See [\`docs/COMPATIBILITY.md\`](https://github.com/vandonsc/vandovolt/blob/$env:RELEASE_TAG/docs/COMPATIBILITY.md) and [\`CHANGELOG.md\`](https://github.com/vandonsc/vandovolt/blob/$env:RELEASE_TAG/CHANGELOG.md) for details.
-          "@ | Set-Content -Path $notesFile -Encoding utf8
+          - See [`docs/COMPATIBILITY.md`](https://github.com/vandonsc/vandovolt/blob/__TAG__/docs/COMPATIBILITY.md) and [`CHANGELOG.md`](https://github.com/vandonsc/vandovolt/blob/__TAG__/CHANGELOG.md) for details.
+          '@
+          $notes = $template.
+            Replace('__TITLE__', $title).
+            Replace('__ZIP_NAME__', $env:ZIP_NAME).
+            Replace('__CHECKSUM__', $checksumLine).
+            Replace('__TAG__', $env:RELEASE_TAG)
+          $notes | Set-Content -Path $notesFile -Encoding utf8
 
           # 1. Create as draft first so no incomplete release is ever exposed.
           $createArgs = @("release", "create", $env:RELEASE_TAG, "--draft", "--title", $title, "--notes-file", $notesFile)

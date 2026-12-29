@@ -4,6 +4,10 @@ All notable changes to **VandoVolt** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.1.0-beta.2] — Pre-release (Windows x64)
+
+- Fixed `GH_REPO` environment configuration and Markdown formatting in `.github/workflows/release.yml` so GitHub Releases attach `VandoVolt-v0.1.0-beta.2-windows-x64.zip` and `SHA256SUMS.txt` cleanly.
+
 ## [v0.1.0-beta.1] — Pre-release (Windows x64)
 
 First public pre-release of **VandoVolt** for Windows 11 x64 (`VandoVolt v0.1.0-beta.1 — Windows x64`).
