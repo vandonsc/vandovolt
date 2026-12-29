@@ -1,4 +1,5 @@
-//! Device discovery and battery polling. Protocol specifics live in `crate::protocols`.
+//! Device discovery and battery polling across all implemented providers
+//! (USB HID protocols and read-only XInput).
 
 use crate::{
     model::{DeviceInfo, Reading},
@@ -14,9 +15,25 @@ pub struct Detected {
     pub reading: Option<Reading>,
 }
 
-/// Lists supported devices without opening them or sending any report.
-/// Returns `None` when HID enumeration itself fails (state must then be kept).
-pub fn detect() -> Option<Vec<DeviceInfo>> {
+fn push_unique_info(found: &mut Vec<DeviceInfo>, device: DeviceInfo) {
+    if !found.iter().any(|existing| existing.id == device.id) {
+        found.push(device);
+    }
+}
+
+fn merge_detected(found: &mut Vec<Detected>, incoming: Detected) {
+    if let Some(existing) = found.iter_mut().find(|d| d.info.id == incoming.info.id) {
+        if let Some(value) = incoming.reading {
+            if existing.reading.is_none() || value.is_charging() {
+                existing.reading = Some(value);
+            }
+        }
+    } else {
+        found.push(incoming);
+    }
+}
+
+fn detect_hid() -> Option<Vec<DeviceInfo>> {
     let api = HidApi::new().ok()?;
     let mut found: Vec<DeviceInfo> = Vec::new();
     for info in api.device_list() {
@@ -28,25 +45,14 @@ pub fn detect() -> Option<Vec<DeviceInfo>> {
         ) else {
             continue;
         };
-        if found
-            .iter()
-            .any(|device| device.id.as_str() == descriptor.id)
-        {
-            continue;
-        }
         if let Some(device) = descriptor.info() {
-            found.push(device);
+            push_unique_info(&mut found, device);
         }
     }
     Some(found)
 }
 
-/// Enumerates supported interfaces and queries each one.
-///
-/// Interfaces sharing a stable device id are deduplicated: the first valid
-/// reading wins and is only replaced by a reading that reports charging
-/// (same rule as the original two-slot implementation).
-pub fn scan() -> Option<Vec<Detected>> {
+fn scan_hid() -> Option<Vec<Detected>> {
     let api = HidApi::new().ok()?;
     let mut found: Vec<Detected> = Vec::new();
     for info in api.device_list() {
@@ -89,4 +95,53 @@ pub fn scan() -> Option<Vec<Detected>> {
         }
     }
     Some(found)
+}
+
+/// Lists supported devices without opening HID handles or sending any report.
+/// Returns `None` only when every provider fails to enumerate.
+pub fn detect() -> Option<Vec<DeviceInfo>> {
+    let mut found = Vec::new();
+    let mut any_ok = false;
+
+    if let Some(hid) = catch_unwind(AssertUnwindSafe(detect_hid)).ok().flatten() {
+        any_ok = true;
+        for device in hid {
+            push_unique_info(&mut found, device);
+        }
+    }
+    if let Some(xinput) = catch_unwind(AssertUnwindSafe(protocols::xinput::detect))
+        .ok()
+        .flatten()
+    {
+        any_ok = true;
+        for device in xinput {
+            push_unique_info(&mut found, device);
+        }
+    }
+
+    any_ok.then_some(found)
+}
+
+/// Enumerates supported interfaces/providers and queries each one independently.
+pub fn scan() -> Option<Vec<Detected>> {
+    let mut found = Vec::new();
+    let mut any_ok = false;
+
+    if let Some(hid) = catch_unwind(AssertUnwindSafe(scan_hid)).ok().flatten() {
+        any_ok = true;
+        for device in hid {
+            merge_detected(&mut found, device);
+        }
+    }
+    if let Some(xinput) = catch_unwind(AssertUnwindSafe(protocols::xinput::scan))
+        .ok()
+        .flatten()
+    {
+        any_ok = true;
+        for device in xinput {
+            merge_detected(&mut found, device);
+        }
+    }
+
+    any_ok.then_some(found)
 }

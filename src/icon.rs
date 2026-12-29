@@ -1,6 +1,6 @@
 use crate::{
     config::Style,
-    model::{Glyph, Level},
+    model::{Glyph, TrayLevel},
 };
 use std::{mem::zeroed, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
@@ -10,34 +10,39 @@ const SUPERSAMPLE: i32 = 4;
 fn w(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
-fn color(level: Option<Level>, normal: u32) -> u32 {
+fn color(level: Option<TrayLevel>, normal: u32) -> u32 {
     match level {
-        Some(l) if l.charging => 0x0089e66d,
-        Some(l) if l.percent <= 10 => 0x006060ff,
+        Some(l) if l.is_charging() => 0x0089e66d,
+        Some(l) if l.is_low() => 0x006060ff,
         Some(_) => normal,
         None => 0x00999999,
     }
 }
-fn gauge_fill(level: Option<Level>) -> u32 {
+fn gauge_fill(level: Option<TrayLevel>) -> u32 {
     match level {
-        Some(l) if l.charging => 0x0086ad69,
-        Some(l) if l.percent <= 10 => 0x006868cf,
+        Some(l) if l.is_charging() => 0x0086ad69,
+        Some(l) if l.is_low() => 0x006868cf,
         Some(_) => 0x00c6c6c6,
         None => 0x007f7f7f,
     }
 }
 
-pub unsafe fn create(glyph: Glyph, level: Option<Level>, style: Style) -> HICON {
+pub unsafe fn create(glyph: Glyph, level: Option<TrayLevel>, style: Style) -> HICON {
     create_sized(glyph, level, style, GetSystemMetrics(SM_CXSMICON).max(16))
 }
 
-pub unsafe fn create_sized(glyph: Glyph, level: Option<Level>, style: Style, output: i32) -> HICON {
+pub unsafe fn create_sized(
+    glyph: Glyph,
+    level: Option<TrayLevel>,
+    style: Style,
+    output: i32,
+) -> HICON {
     create_sized_colored(glyph, level, style, output, 0x00ffffff)
 }
 
 pub unsafe fn create_sized_colored(
     glyph: Glyph,
-    level: Option<Level>,
+    level: Option<TrayLevel>,
     style: Style,
     output: i32,
     normal: u32,
@@ -188,17 +193,8 @@ unsafe fn fitted_text(dc: HDC, text: &str, area: RECT, mut height: i32, weight: 
         height -= SUPERSAMPLE;
     }
 }
-unsafe fn draw_percent(dc: HDC, size: i32, level: Option<Level>, percent_sign: bool) {
-    let text = level.map_or_else(
-        || "--".into(),
-        |l| {
-            if percent_sign {
-                format!("{}%", l.percent)
-            } else {
-                l.percent.to_string()
-            }
-        },
-    );
+unsafe fn draw_percent(dc: HDC, size: i32, level: Option<TrayLevel>, percent_sign: bool) {
+    let text = level.map_or_else(|| "--".into(), |l| l.text(percent_sign));
     fitted_text(
         dc,
         &text,
@@ -212,11 +208,12 @@ unsafe fn draw_percent(dc: HDC, size: i32, level: Option<Level>, percent_sign: b
         700,
     );
 }
-unsafe fn draw_badged_device(dc: HDC, glyph: Glyph, size: i32, level: Option<Level>) {
-    if glyph == Glyph::Headset {
-        draw_headset(dc, size / 16, size / 16, size * 7 / 8, size * 7 / 8);
-    } else {
-        draw_mouse(dc, size * 9 / 32, size / 32, size * 7 / 16, size * 15 / 16);
+unsafe fn draw_badged_device(dc: HDC, glyph: Glyph, size: i32, level: Option<TrayLevel>) {
+    match glyph {
+        Glyph::Headset => draw_headset(dc, size / 16, size / 16, size * 7 / 8, size * 7 / 8),
+        Glyph::Mouse => draw_mouse(dc, size * 9 / 32, size / 32, size * 7 / 16, size * 15 / 16),
+        Glyph::Gamepad => draw_gamepad(dc, size / 16, size * 3 / 16, size * 7 / 8, size * 5 / 8),
+        Glyph::Generic => {}
     }
     let badge = RECT {
         left: size * 7 / 16,
@@ -240,7 +237,7 @@ unsafe fn draw_badged_device(dc: HDC, glyph: Glyph, size: i32, level: Option<Lev
     SelectObject(dc, old_brush);
     DeleteObject(brush as _);
     SetTextColor(dc, 0x00ffffff);
-    let text = level.map_or_else(|| "--".into(), |l| l.percent.to_string());
+    let text = level.map_or_else(|| "--".into(), |l| l.text(false));
     fitted_text(dc, &text, badge, size * 5 / 16, 700);
 }
 unsafe fn draw_headset(dc: HDC, x: i32, y: i32, width: i32, height: i32) {
@@ -285,18 +282,39 @@ unsafe fn draw_mouse(dc: HDC, x: i32, y: i32, width: i32, height: i32) {
     MoveToEx(dc, x + width / 2, y, null_mut());
     LineTo(dc, x + width / 2, y + height * 2 / 5);
 }
+unsafe fn draw_gamepad(dc: HDC, x: i32, y: i32, width: i32, height: i32) {
+    // Bold Fluent/Lucide-style controller body with D-pad cross on the left
+    // and two action buttons on the right.
+    let corner = height * 4 / 5;
+    RoundRect(dc, x, y, x + width, y + height, corner, corner);
+    let cy = y + height / 2;
+    let dpad_x = x + width * 3 / 10;
+    let arm = (height / 5).max(SUPERSAMPLE * 2);
+    MoveToEx(dc, dpad_x - arm, cy, null_mut());
+    LineTo(dc, dpad_x + arm, cy);
+    MoveToEx(dc, dpad_x, cy - arm, null_mut());
+    LineTo(dc, dpad_x, cy + arm);
+    let btn1_x = x + width * 13 / 20;
+    let btn2_x = x + width * 4 / 5;
+    let btn_dy = (height / 8).max(SUPERSAMPLE);
+    MoveToEx(dc, btn1_x, cy + btn_dy, null_mut());
+    LineTo(dc, btn1_x + 1, cy + btn_dy);
+    MoveToEx(dc, btn2_x, cy - btn_dy, null_mut());
+    LineTo(dc, btn2_x + 1, cy - btn_dy);
+}
 unsafe fn draw_device_outline(dc: HDC, glyph: Glyph, x: i32, y: i32, width: i32, height: i32) {
-    if glyph == Glyph::Headset {
-        draw_headset(dc, x, y, width, height);
-    } else {
-        draw_mouse(dc, x, y, width, height);
+    match glyph {
+        Glyph::Headset => draw_headset(dc, x, y, width, height),
+        Glyph::Mouse => draw_mouse(dc, x, y, width, height),
+        Glyph::Gamepad => draw_gamepad(dc, x, y, width, height),
+        Glyph::Generic => {}
     }
 }
 unsafe fn draw_integrated_gauge(
     dc: HDC,
     glyph: Glyph,
     size: i32,
-    level: Option<Level>,
+    level: Option<TrayLevel>,
     fill_color: u32,
 ) {
     // The silhouette occupies 87.5% x 93.75% of the canvas. Optical margins
@@ -305,7 +323,7 @@ unsafe fn draw_integrated_gauge(
     let y = size / 32;
     let width = size * 7 / 8;
     let height = size * 15 / 16;
-    let percent = level.map_or(0, |l| l.percent as i32);
+    let percent = level.map_or(0, TrayLevel::fill_percent);
     let brush = CreateSolidBrush(fill_color);
     if glyph == Glyph::Mouse {
         let mouse_width = width * 5 / 7;
@@ -323,6 +341,39 @@ unsafe fn draw_integrated_gauge(
             inner.bottom + 1,
             mouse_width,
             mouse_width,
+        );
+        SelectClipRgn(dc, region);
+        let fill_top = inner.bottom - (inner.bottom - inner.top) * percent / 100;
+        FillRect(
+            dc,
+            &RECT {
+                left: inner.left,
+                top: fill_top,
+                right: inner.right,
+                bottom: inner.bottom,
+            },
+            brush,
+        );
+        SelectClipRgn(dc, null_mut());
+        DeleteObject(region as _);
+    } else if glyph == Glyph::Gamepad {
+        let pad_y = size * 3 / 16;
+        let pad_h = size * 5 / 8;
+        let gap = (size / 24).max(SUPERSAMPLE);
+        let inner = RECT {
+            left: x + gap,
+            top: pad_y + gap,
+            right: x + width - gap,
+            bottom: pad_y + pad_h - gap,
+        };
+        let corner = (pad_h * 4 / 5).max(SUPERSAMPLE * 2);
+        let region = CreateRoundRectRgn(
+            inner.left,
+            inner.top,
+            inner.right + 1,
+            inner.bottom + 1,
+            corner,
+            corner,
         );
         SelectClipRgn(dc, region);
         let fill_top = inner.bottom - (inner.bottom - inner.top) * percent / 100;
@@ -378,18 +429,20 @@ unsafe fn draw_integrated_gauge(
     };
     let outline_pen = CreatePen(PS_SOLID, (size / 8).max(SUPERSAMPLE * 2), outline_color);
     let previous_pen = SelectObject(dc, outline_pen as _);
-    if glyph == Glyph::Headset {
-        draw_device_outline(dc, glyph, x, y, width, height);
-    } else {
-        let mouse_width = width * 5 / 7;
-        draw_device_outline(
-            dc,
-            glyph,
-            x + (width - mouse_width) / 2,
-            y,
-            mouse_width,
-            height,
-        );
+    match glyph {
+        Glyph::Headset => draw_device_outline(dc, glyph, x, y, width, height),
+        Glyph::Gamepad => draw_device_outline(dc, glyph, x, size * 3 / 16, width, size * 5 / 8),
+        Glyph::Mouse | Glyph::Generic => {
+            let mouse_width = width * 5 / 7;
+            draw_device_outline(
+                dc,
+                glyph,
+                x + (width - mouse_width) / 2,
+                y,
+                mouse_width,
+                height,
+            );
+        }
     }
     SelectObject(dc, previous_pen);
     DeleteObject(outline_pen as _);

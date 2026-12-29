@@ -11,10 +11,14 @@ Estado: Etapa 03 (arquitetura dinâmica e extensível).
 | `src/protocols/hid_io.rs` | Utilitários HID comuns (`drain`, `receive` com janela de 1,5 s). |
 | `src/protocols/hyperx_cloud_iii.rs` | Protocolo validado do HyperX Cloud III Wireless (bytes inalterados). |
 | `src/protocols/nzxt_lift_elite.rs` | Protocolo validado do NZXT Lift Elite Wireless (bytes inalterados). |
-| `src/devices.rs` | Descoberta (`detect`, sem envio de relatórios) e varredura (`scan`), deduplicação de interfaces e isolamento de falhas (`catch_unwind`). |
+| `src/protocols/xinput.rs` | Provedor somente-leitura via `XInputGetBatteryInformation` (`System32`). |
+| `src/protocols/dualsense.rs` | Leitor HID passivo (0 escritas) para Sony DualSense / DualSense Edge. |
+| `src/protocols/dualshock4.rs` | Leitor HID passivo (0 escritas) para Sony DualShock 4. |
+| `src/protocols/nintendo_switch.rs` | Leitor HID passivo (0 escritas) para Nintendo Switch Pro e Joy-Con L/R. |
+| `src/devices.rs` | Descoberta (`detect`) e varredura (`scan`) unificando HID e XInput, com deduplicação e isolamento (`catch_unwind`). |
 | `src/main.rs` | Estado por dispositivo, ícones dinâmicos na bandeja, menu e submenu *Dispositivos*, alertas, temporizadores e mensagens do Windows. |
 | `src/config.rs` | Preferências globais e individuais em `config.ini`, migração e inicialização automática. |
-| `src/icon.rs` / `src/panel.rs` | Renderização (inalterada para headset e mouse), com símbolo genérico para categorias futuras. |
+| `src/icon.rs` / `src/panel.rs` | Renderização vetorial de headset, mouse, gamepad e símbolo genérico, diferenciando níveis exatos e aproximados (`CR`/`BX`/`MD`/`AL`/`CH`). |
 
 ## Fluxo
 

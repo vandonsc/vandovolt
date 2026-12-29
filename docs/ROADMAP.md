@@ -17,7 +17,7 @@ Legenda de status:
 | 01 | Diagnóstico e preservação da versão atual | **Concluída** |
 | 02 | Renomeação completa para VandoVolt | **Concluída** |
 | 03 | Arquitetura dinâmica e extensível | **Concluída** |
-| 04 | Suporte amplo a controles | **Pendente** |
+| 04 | Suporte amplo a controles | **Concluída** |
 | 05 | Compatibilidade com outros periféricos | **Pendente** |
 | 06 | Auditoria e hardening de segurança | **Pendente** |
 | 07 | Desempenho e confiabilidade | **Pendente** |
@@ -74,11 +74,17 @@ Legenda de status:
 ---
 
 ### ETAPA 04 — Suporte amplo a controles
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Investigar e implementar protocolos reais e documentados (`XInputGetBatteryInformation`, `GameInput` / `Windows.Gaming.Input` quando apropriado, Bluetooth Battery Service, USB HID documentado para Xbox, DualSense, DualShock 4, Nintendo Switch Pro/Joy-Con, 8BitDo, etc.).
-  - Diferenciar porcentagens exatas de níveis aproximados sem inventar valores e sem interferir em inputs, vibração ou jogos.
-  - Adicionar geometria vetorial de ícone de gamepad seguindo o design do aplicativo e documentar matriz real de protocolos implementados vs testados.
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Investigação técnica documentada em `docs/CONTROLLERS.md` cobrindo `XInputGetBatteryInformation`, `GameInput`, `Windows.Gaming.Input`, `Bluetooth Battery Service`, USB HID passivo e os fabricantes priorizados (Xbox, 8BitDo, DualSense, DualShock 4, Nintendo, GameSir, Flydigi, EasySMX, Logitech).
+  - Provedor `src/protocols/xinput.rs` (somente leitura via `xinput1_4.dll` / `xinput1_3.dll` carregados exclusivamente de `System32` com `LOAD_LIBRARY_SEARCH_SYSTEM32`), cobrindo controles sem fio em modo XInput com níveis aproximados honestos.
+  - Leitores HID estritamente passivos (zero relatórios de saída/feature) em `src/protocols/dualsense.rs`, `src/protocols/dualshock4.rs` e `src/protocols/nintendo_switch.rs`, sem interferir em jogos, botões, LEDs, gatilhos ou vibração.
+  - Diferenciação explícita entre porcentagens exatas e níveis aproximados (`TrayLevel` em `src/model.rs`, siglas `CR`/`BX`/`MD`/`AL`/`CH` na bandeja e rótulo explícito no painel/tooltip) sem inventar porcentagens.
+  - Novo ícone vetorial de gamepad (`Glyph::Gamepad`) nos 3 estilos da bandeja (`src/icon.rs`, 4× supersampled) e no painel flutuante (`src/panel.rs`, GDI+ antialias).
+  - Protocolos validados (`hyperx_cloud_iii.rs` e `nzxt_lift_elite.rs`) mantidos 100% intactos; testes unitários ampliados de 15 para 20.
+- **Observações / Pendências registradas para acompanhamento:**
+  - Os protocolos de controles implementados foram validados via testes unitários de parsing e compilação limpa; a validação em hardware real depende de testes manuais com controles físicos.
+  - O suporte a Bluetooth Battery Service (`cfgmgr32.dll` / `DEVPKEY_Bluetooth_Battery`) e sua deduplicação frente ao XInput ficaram planejados para a Etapa 05.
 
 ---
 

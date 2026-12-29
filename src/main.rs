@@ -306,7 +306,7 @@ unsafe fn delete_icon(hwnd: HWND, uid: u32) {
     Shell_NotifyIconW(NIM_DELETE, &data);
 }
 unsafe fn update_device_icon(hwnd: HWND, entry: &Entry, operation: u32, config: Config) -> bool {
-    let level = entry.reading.and_then(Reading::display_level);
+    let level = entry.reading.and_then(Reading::tray_level);
     let icon = icon::create(entry.info.category.glyph(), level, config.style);
     let tip = format!(
         "{APP_NAME} — {}: {}",

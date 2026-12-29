@@ -6,9 +6,13 @@
 //! - treat every report as untrusted input and validate lengths and ranges;
 //! - report approximate levels as `Battery::Approximate`, never as percentages.
 
+pub mod dualsense;
+pub mod dualshock4;
 mod hid_io;
 pub mod hyperx_cloud_iii;
+pub mod nintendo_switch;
 pub mod nzxt_lift_elite;
+pub mod xinput;
 
 use crate::model::{Category, Connection, DeviceId, DeviceInfo, Reading};
 use hidapi::HidDevice;
@@ -40,7 +44,15 @@ impl Descriptor {
     }
 }
 
-pub const ALL: &[&Descriptor] = &[&hyperx_cloud_iii::DESCRIPTOR, &nzxt_lift_elite::DESCRIPTOR];
+pub const ALL: &[&Descriptor] = &[
+    &hyperx_cloud_iii::DESCRIPTOR,
+    &nzxt_lift_elite::DESCRIPTOR,
+    &dualsense::DESCRIPTOR,
+    &dualshock4::DESCRIPTOR,
+    &nintendo_switch::PRO_CONTROLLER,
+    &nintendo_switch::JOYCON_LEFT,
+    &nintendo_switch::JOYCON_RIGHT,
+];
 
 pub fn find(
     vendor_id: u16,
@@ -88,9 +100,22 @@ mod tests {
             find(0x1e71, 0x2129, 0xffca, 1).map(|d| d.id),
             Some("nzxt-lift-elite-wireless")
         );
+        assert_eq!(
+            find(0x054c, 0x0ce6, 0x0001, 0x0005).map(|d| d.id),
+            Some("sony-dualsense")
+        );
+        assert_eq!(
+            find(0x054c, 0x09cc, 0x0001, 0x0005).map(|d| d.id),
+            Some("sony-dualshock-4")
+        );
+        assert_eq!(
+            find(0x057e, 0x2009, 0x0001, 0x0005).map(|d| d.id),
+            Some("nintendo-switch-pro")
+        );
         // Same VID/PID on a different HID collection must never be written to.
         assert!(find(0x03f0, 0x05b7, 0x000c, 1).is_none());
         assert!(find(0x1e71, 0x2101, 0xffca, 2).is_none());
+        assert!(find(0x054c, 0x0ce6, 0x000c, 1).is_none());
         assert!(find(0x046d, 0xc547, 0xff00, 1).is_none());
     }
 }

@@ -25,3 +25,19 @@ pub fn receive<T>(d: &HidDevice, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T
     }
     None
 }
+
+/// Passively reads already-streaming HID input reports for up to 250 ms without
+/// writing any output or feature report to the device.
+pub fn receive_passive<T>(d: &HidDevice, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    let end = Instant::now() + Duration::from_millis(250);
+    let mut b = [0; 256];
+    while Instant::now() < end {
+        let n = d.read_timeout(&mut b, 40).ok()?;
+        if n > 0 {
+            if let Some(v) = parse(&b[..n]) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}

@@ -1,4 +1,4 @@
-use crate::model::{Battery, ChargeState, Glyph, Level, Reading};
+use crate::model::{Battery, ChargeState, Glyph, Reading, TrayLevel};
 use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
@@ -43,12 +43,20 @@ fn panel_status(data: &View) -> &'static str {
     if !data.present {
         return "Desconectado";
     }
+    let approx = matches!(
+        data.reading.map(|r| r.battery),
+        Some(Battery::Approximate(_))
+    );
     match data.reading {
         None => "Sem resposta do dispositivo",
+        Some(r) if r.is_charging() && approx => "Conectado · carregando (aprox.)",
         Some(r) if r.is_charging() => "Conectado · carregando",
+        Some(r) if r.is_low() && approx => "Conectado · bateria baixa (aprox.)",
         Some(r) if r.is_low() => "Conectado · bateria baixa",
         Some(r) if r.charge == ChargeState::Full => "Conectado · carga completa",
+        Some(r) if r.charge == ChargeState::Unknown && approx => "Conectado · nível aproximado",
         Some(r) if r.charge == ChargeState::Unknown => "Conectado",
+        Some(_) if approx => "Conectado · nível aproximado",
         Some(_) => "Conectado · descarregando",
     }
 }
@@ -70,12 +78,8 @@ fn bar_fraction(data: &View) -> Option<f32> {
 }
 
 /// Level used only to choose the accent color.
-fn accent_level(data: &View) -> Option<Level> {
-    let reading = data.current()?;
-    reading.display_level().or(Some(Level {
-        percent: if reading.is_low() { 10 } else { 50 },
-        charging: reading.is_charging(),
-    }))
+fn accent_level(data: &View) -> Option<TrayLevel> {
+    data.current()?.tray_level()
 }
 
 fn ago(time: Instant) -> String {
@@ -271,10 +275,10 @@ struct Palette {
     track: u32,
     accent: u32,
 }
-fn palette(light: bool, level: Option<Level>) -> Palette {
+fn palette(light: bool, level: Option<TrayLevel>) -> Palette {
     let accent = match level {
-        Some(l) if l.charging => 0xff69ad86,
-        Some(l) if l.percent <= 10 => 0xffcf6868,
+        Some(l) if l.is_charging() => 0xff69ad86,
+        Some(l) if l.is_low() => 0xffcf6868,
         Some(_) => {
             if light {
                 0xff397fc3
@@ -543,6 +547,41 @@ unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, glyph: Glyph,
             scale(hwnd, 26) as f32,
             cx,
             scale(hwnd, 40) as f32,
+        );
+    } else if glyph == Glyph::Gamepad {
+        // Fluent-style rounded gamepad silhouette inside the 58x58 tile (center ~45, 47).
+        let body = rounded_path(
+            scale(hwnd, 23) as f32,
+            scale(hwnd, 34) as f32,
+            scale(hwnd, 44) as f32,
+            scale(hwnd, 26) as f32,
+            scale(hwnd, 12) as f32,
+        );
+        if !body.is_null() {
+            GdipDrawPath(graphics, pen, body);
+            GdipDeletePath(body);
+        }
+        // D-pad cross on the left.
+        let dpx = scale(hwnd, 35) as f32;
+        let dpy = scale(hwnd, 47) as f32;
+        let arm = scale(hwnd, 4) as f32;
+        GdipDrawLine(graphics, pen, dpx - arm, dpy, dpx + arm, dpy);
+        GdipDrawLine(graphics, pen, dpx, dpy - arm, dpx, dpy + arm);
+        // Two action buttons on the right.
+        let dot = scale(hwnd, 3) as f32;
+        fill_ellipse(
+            graphics,
+            scale(hwnd, 51) as f32,
+            scale(hwnd, 48) as f32,
+            dot,
+            color,
+        );
+        fill_ellipse(
+            graphics,
+            scale(hwnd, 56) as f32,
+            scale(hwnd, 43) as f32,
+            dot,
+            color,
         );
     } else {
         // Neutral battery glyph for categories without a dedicated symbol yet.

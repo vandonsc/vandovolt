@@ -56,6 +56,7 @@ impl Category {
         match self {
             Self::Headset | Self::Headphones => Glyph::Headset,
             Self::Mouse => Glyph::Mouse,
+            Self::Gamepad => Glyph::Gamepad,
             _ => Glyph::Generic,
         }
     }
@@ -66,6 +67,7 @@ impl Category {
 pub enum Glyph {
     Headset,
     Mouse,
+    Gamepad,
     Generic,
 }
 
@@ -77,6 +79,7 @@ pub enum Connection {
     UsbReceiver,
     UsbCable,
     Bluetooth,
+    XInput,
     Unknown,
 }
 
@@ -87,6 +90,7 @@ impl Connection {
             Self::UsbReceiver => "Receptor USB 2.4 GHz",
             Self::UsbCable => "Cabo USB",
             Self::Bluetooth => "Bluetooth",
+            Self::XInput => "XInput",
             Self::Unknown => "Desconhecida",
         }
     }
@@ -119,6 +123,16 @@ impl ApproxLevel {
             Self::Medium => "Médio",
             Self::High => "Alto",
             Self::Full => "Cheio",
+        }
+    }
+    /// Short 2-letter tier tag for compact 16 px tray icons (never a fake percentage).
+    pub fn compact_tag(self) -> &'static str {
+        match self {
+            Self::Critical => "CR",
+            Self::Low => "BX",
+            Self::Medium => "MD",
+            Self::High => "AL",
+            Self::Full => "CH",
         }
     }
     /// Visual fill for progress bars only; never displayed as a number.
@@ -157,11 +171,45 @@ pub struct Reading {
     pub charge: ChargeState,
 }
 
-/// Exact level consumed by the compact tray renderer.
+/// Level consumed by the compact tray renderer, preserving the distinction
+/// between exact percentages and approximate hardware tiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Level {
-    pub percent: u8,
-    pub charging: bool,
+pub enum TrayLevel {
+    Exact { percent: u8, charging: bool },
+    Approximate { level: ApproxLevel, charging: bool },
+}
+
+impl TrayLevel {
+    pub fn is_charging(self) -> bool {
+        match self {
+            Self::Exact { charging, .. } | Self::Approximate { charging, .. } => charging,
+        }
+    }
+    pub fn is_low(self) -> bool {
+        match self {
+            Self::Exact { percent, .. } => percent <= LOW_BATTERY_PERCENT,
+            Self::Approximate { level, .. } => level == ApproxLevel::Critical,
+        }
+    }
+    /// Visual fill ratio (0..=100) for gauge silhouettes only; never printed as a number for approximate tiers.
+    pub fn fill_percent(self) -> i32 {
+        match self {
+            Self::Exact { percent, .. } => i32::from(percent.min(100)),
+            Self::Approximate { level, .. } => (level.nominal_fraction() * 100.0).round() as i32,
+        }
+    }
+    pub fn text(self, percent_sign: bool) -> String {
+        match self {
+            Self::Exact { percent, .. } => {
+                if percent_sign {
+                    format!("{percent}%")
+                } else {
+                    percent.to_string()
+                }
+            }
+            Self::Approximate { level, .. } => level.compact_tag().into(),
+        }
+    }
 }
 
 impl Reading {
@@ -175,14 +223,18 @@ impl Reading {
             Battery::Unknown => false,
         }
     }
-    /// Only exact readings are rendered as numbers in the compact tray icon.
-    pub fn display_level(self) -> Option<Level> {
+    /// Converts a reading for the tray icon without inventing percentages for approximate levels.
+    pub fn tray_level(self) -> Option<TrayLevel> {
         match self.battery {
-            Battery::Exact(percent) => Some(Level {
+            Battery::Exact(percent) => Some(TrayLevel::Exact {
                 percent: percent.min(100),
                 charging: self.is_charging(),
             }),
-            _ => None,
+            Battery::Approximate(level) => Some(TrayLevel::Approximate {
+                level,
+                charging: self.is_charging(),
+            }),
+            Battery::Unknown => None,
         }
     }
     pub fn short_label(self) -> String {
@@ -244,8 +296,8 @@ mod tests {
         assert!(low.is_low());
         assert_eq!(low.describe(), "10%");
         assert_eq!(
-            low.display_level(),
-            Some(Level {
+            low.tray_level(),
+            Some(TrayLevel::Exact {
                 percent: 10,
                 charging: false
             })
@@ -260,7 +312,14 @@ mod tests {
             battery: Battery::Approximate(ApproxLevel::Medium),
             charge: ChargeState::Unknown,
         };
-        assert_eq!(approx.display_level(), None);
+        assert_eq!(
+            approx.tray_level(),
+            Some(TrayLevel::Approximate {
+                level: ApproxLevel::Medium,
+                charging: false
+            })
+        );
+        assert_eq!(approx.tray_level().unwrap().text(true), "MD");
         assert_eq!(approx.describe(), "nível aproximado: médio");
         assert!(Reading {
             battery: Battery::Approximate(ApproxLevel::Critical),
