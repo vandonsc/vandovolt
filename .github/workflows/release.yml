@@ -1,0 +1,186 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Build, Verify & Package (Windows x64)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      zip_name: ${{ steps.meta.outputs.zip_name }}
+    steps:
+      - name: Checkout exact tag commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Validate tag format and Cargo.toml version consistency
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-beta\.\d+)?$') {
+            throw "Invalid release tag format: '$tag'. Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N."
+          }
+          $cargoToml = Get-Content "Cargo.toml" -Raw
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not parse version from Cargo.toml."
+          }
+          $version = $Matches[1]
+          if ($tag -ne "v$version") {
+            throw "Tag '$tag' does not match Cargo.toml version 'v$version'."
+          }
+          $isPre = if ($tag -match '-beta\.\d+$') { "true" } else { "false" }
+          $zipName = "VandoVolt-$tag-windows-x64.zip"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Rust stable (MSVC x64)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --target x86_64-pc-windows-msvc --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Cargo check (locked)
+        run: cargo check --locked --target x86_64-pc-windows-msvc
+
+      - name: Clippy lints (locked, warnings denied)
+        run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+
+      - name: Run test suite (locked)
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+
+      - name: Build release executable (locked)
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Verify executable, package portable ZIP & generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $exe = "target\x86_64-pc-windows-msvc\release\VandoVolt.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Expected release binary not found at $exe."
+          }
+          ./scripts/package_portable.ps1 -BinaryPath $exe -OutputDir dist -TagName "${{ steps.meta.outputs.tag }}"
+          $zip = "dist\${{ steps.meta.outputs.zip_name }}"
+          $sums = "dist\SHA256SUMS.txt"
+          if (-not (Test-Path $zip) -or -not (Test-Path $sums)) {
+            throw "Release artifacts missing after packaging."
+          }
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vandovolt-release-assets
+          path: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Create Draft, Attach Assets & Publish GitHub Release
+    needs: build-and-verify
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.build-and-verify.outputs.tag }}
+      IS_PRERELEASE: ${{ needs.build-and-verify.outputs.prerelease }}
+      ZIP_NAME: ${{ needs.build-and-verify.outputs.zip_name }}
+    steps:
+      - name: Abort if release for tag already exists
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          gh release view "$env:RELEASE_TAG" 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release '$env:RELEASE_TAG' already exists. Refusing to overwrite."
+          }
+
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@fa0a91b85d4f404e4b4e0ae1bac87b59739fb393 # v4.1.8
+        with:
+          name: vandovolt-release-assets
+          path: release-assets
+
+      - name: Create draft release, upload assets & publish
+        shell: pwsh
+        run: |
+          $zipPath = "release-assets\$env:ZIP_NAME"
+          $sumsPath = "release-assets\SHA256SUMS.txt"
+          if (-not (Test-Path $zipPath) -or -not (Test-Path $sumsPath)) {
+            throw "Downloaded release artifacts are incomplete."
+          }
+          $title = "VandoVolt $env:RELEASE_TAG — Windows x64"
+          $notesFile = "release-notes.md"
+          $checksumLine = (Get-Content $sumsPath -Raw).Trim()
+          @"
+          ## $title
+
+          Portable Windows 11 x64 distribution of **VandoVolt** — no Rust, Cargo, or Visual Studio installation required.
+
+          ### Included Files
+          - \`$env:ZIP_NAME\` (contains \`VandoVolt.exe\`, \`README.txt\`, \`LICENSE\`, and \`THIRD_PARTY_NOTICES.md\`)
+          - \`SHA256SUMS.txt\`
+
+          ### Quick Start
+          1. Download and extract \`$env:ZIP_NAME\` to any folder (e.g. \`%LOCALAPPDATA%\VandoVolt\`).
+          2. Run \`VandoVolt.exe\` (no administrator privileges required).
+          3. Right-click any tray icon to configure display style, polling interval, language (English / Português), per-device options, or **Start with Windows**.
+
+          ### Integrity Verification (PowerShell)
+          \`\`\`powershell
+          Get-FileHash .\$env:ZIP_NAME -Algorithm SHA256
+          \`\`\`
+          Expected \`SHA256SUMS.txt\`:
+          \`\`\`text
+          $checksumLine
+          \`\`\`
+
+          > **Security notice:** \`VandoVolt.exe\` is currently **not digitally signed** (Authenticode), so Windows SmartScreen may display an unknown publisher warning. SHA-256 checksums verify file integrity against corruption but do **not** replace a digital signature or guarantee origin authenticity.
+
+          ### Compatibility Note
+          - **Tested on real hardware:** HyperX Cloud III Wireless, NZXT Lift Elite Wireless.
+          - **Implemented protocols (awaiting broader hardware validation):** Bluetooth Battery Service, Logitech HID++ 2.0, XInput controllers, passive Sony DualSense/DualShock 4, passive Nintendo Switch Pro/Joy-Con.
+          - See [\`docs/COMPATIBILITY.md\`](https://github.com/vandonsc/vandovolt/blob/$env:RELEASE_TAG/docs/COMPATIBILITY.md) and [\`CHANGELOG.md\`](https://github.com/vandonsc/vandovolt/blob/$env:RELEASE_TAG/CHANGELOG.md) for details.
+          "@ | Set-Content -Path $notesFile -Encoding utf8
+
+          # 1. Create as draft first so no incomplete release is ever exposed.
+          $createArgs = @("release", "create", $env:RELEASE_TAG, "--draft", "--title", $title, "--notes-file", $notesFile)
+          if ($env:IS_PRERELEASE -eq "true") {
+            $createArgs += "--prerelease"
+          }
+          & gh @createArgs
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create draft release." }
+
+          # 2. Upload artifacts without clobbering.
+          & gh release upload $env:RELEASE_TAG $zipPath $sumsPath
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets." }
+
+          # 3. Verify both assets are attached before publishing the draft.
+          $assets = (& gh release view $env:RELEASE_TAG --json assets --jq '.assets[].name') -split "`n"
+          if (($assets -notcontains $env:ZIP_NAME) -or ($assets -notcontains "SHA256SUMS.txt")) {
+            throw "Draft release asset verification failed. Keeping release as draft."
+          }
+
+          # 4. Publish the verified release.
+          & gh release edit $env:RELEASE_TAG --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish release." }

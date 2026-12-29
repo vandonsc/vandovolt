@@ -29,7 +29,8 @@ fn main() {
     }
 
     let version = env::var("CARGO_PKG_VERSION").expect("package version");
-    let mut parts = version
+    let numeric_version = version.split(['-', '+']).next().unwrap_or("0.0.0");
+    let mut parts = numeric_version
         .split('.')
         .map(|part| part.parse::<u16>().unwrap_or(0));
     let numbers = (

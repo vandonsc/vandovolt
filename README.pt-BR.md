@@ -36,13 +36,35 @@ Consulte a classificação completa (**Testado**, **Implementado**, **Parcial**,
 
 ---
 
-## Instalação (Usuários Finais — Sem Precisar Instalar Rust)
+## Download
 
-O usuário final **não** precisa instalar Rust nem Visual Studio Build Tools:
+Baixe a versão portátil compilada para Windows x64 diretamente em **GitHub Releases** — sem precisar instalar Rust, Cargo ou Visual Studio:
 
-1. Baixe o pacote portátil `VandoVolt-<versão>-win64-portable.zip` (quando publicado) e valide o checksum SHA-256 em `SHA256SUMS.txt`.
-2. Extraia `VandoVolt.exe` em qualquer pasta e execute diretamente — ou utilize `instalar.cmd` para instalar em `%LOCALAPPDATA%\VandoVolt` e iniciar com o Windows.
-3. Clique com o botão direito em qualquer ícone para configurar estilo, intervalo (padrão: 5 minutos), idioma, visibilidade/alertas por dispositivo, painel flutuante e inicialização automática.
+- **Releases oficiais:** https://github.com/vandonsc/vandovolt/releases
+
+### Como Baixar, Extrair e Usar
+
+1. Baixe `VandoVolt-v0.1.0-beta.1-windows-x64.zip` e `SHA256SUMS.txt` na página oficial de Releases.
+2. *(Recomendado)* Verifique a integridade do arquivo ZIP no PowerShell:
+   ```powershell
+   Get-FileHash .\VandoVolt-v0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+   ```
+   Compare o hash exibido com o conteúdo de `SHA256SUMS.txt`.
+3. Extraia o ZIP em qualquer pasta de sua preferência (por exemplo, `%LOCALAPPDATA%\VandoVolt`).
+4. Execute `VandoVolt.exe` com duplo clique — nenhum privilégio administrativo (UAC) é solicitado.
+5. **Habilitar inicialização automática:** Clique com o botão direito em qualquer ícone do VandoVolt na área de notificação do Windows e marque **Iniciar com o Windows**.
+6. **Encerrar o aplicativo:** Clique com o botão direito em qualquer ícone do VandoVolt na bandeja e clique em **Sair**.
+7. **Remover o aplicativo:** Desmarque **Iniciar com o Windows** no menu da bandeja (se ativo), clique em **Sair**, exclua a pasta extraída (`VandoVolt.exe`) e, opcionalmente, exclua `%LOCALAPPDATA%\VandoVolt\config.ini` para apagar as preferências salvas.
+
+> **Aviso sobre Assinatura Digital e Checksums:** O `VandoVolt.exe` atualmente **não possui assinatura digital** (Authenticode), podendo gerar aviso de editor desconhecido no Windows SmartScreen. Checksums SHA-256 verificam a integridade do arquivo contra corrupção, mas **não substituem a assinatura digital nem garantem a autenticidade da origem**.
+
+### Versões do Windows Suportadas e Dispositivos Testados
+
+- **Sistema operacional suportado:** Windows 11 (`x64` / `x86_64`).
+- **Dispositivos realmente testados em hardware físico:**
+  - **HyperX Cloud III Wireless**
+  - **NZXT Lift Elite Wireless**
+- **Escopo de compatibilidade:** A compatibilidade depende estritamente dos protocolos implementados (consulte [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)). O VandoVolt **não** anuncia compatibilidade universal.
 
 *(Usuários da versão legada Peripheral Battery têm suas configurações migradas automaticamente com preservação do arquivo original).*
 

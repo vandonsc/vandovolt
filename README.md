@@ -36,13 +36,35 @@ See the full honest breakdown (**Tested**, **Implemented**, **Partial**, **Not S
 
 ---
 
-## Installation (End Users — No Rust Required)
+## Download
 
-End users do **not** need Rust or Visual Studio Build Tools:
+Download the latest portable Windows x64 build directly from **GitHub Releases** — no Rust, Cargo, or Visual Studio required:
 
-1. Download the portable package `VandoVolt-<version>-win64-portable.zip` (when published) and verify its SHA-256 checksum against `SHA256SUMS.txt`.
-2. Extract `VandoVolt.exe` to any folder and run it directly — or run `instalar.cmd` to install into `%LOCALAPPDATA%\VandoVolt` and enable Windows startup.
-3. Right-click any tray icon to configure display style, polling interval (default: 5 minutes), language, per-device visibility/alerts, hover panel, and Windows startup.
+- **Official Releases:** https://github.com/vandonsc/vandovolt/releases
+
+### How to Install & Run (Portable)
+
+1. Download `VandoVolt-v0.1.0-beta.1-windows-x64.zip` and `SHA256SUMS.txt` from the official Releases page.
+2. *(Recommended)* Verify the ZIP file integrity in PowerShell:
+   ```powershell
+   Get-FileHash .\VandoVolt-v0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+   ```
+   Compare the output hash against `SHA256SUMS.txt`.
+3. Extract the ZIP to any folder of your choice (for example, `%LOCALAPPDATA%\VandoVolt`).
+4. Double-click `VandoVolt.exe` — no administrator privileges (UAC) are required.
+5. **Enable automatic startup:** Right-click any VandoVolt icon in the Windows notification area (System Tray) and enable **Start with Windows**.
+6. **Exit cleanly:** Right-click any VandoVolt tray icon and click **Exit**.
+7. **Remove / Uninstall:** Disable **Start with Windows** in the tray menu (if enabled), click **Exit**, delete the extracted folder (`VandoVolt.exe`), and optionally delete `%LOCALAPPDATA%\VandoVolt\config.ini` to remove saved preferences.
+
+> **Code Signing & Checksum Notice:** `VandoVolt.exe` is currently **not digitally signed** (Authenticode), so Windows SmartScreen may show an *"Unknown publisher"* warning. SHA-256 checksums verify file integrity against corruption during download, but **do not replace a digital signature or guarantee origin authenticity**.
+
+### System Requirements & Tested Devices
+
+- **Supported Windows versions:** Windows 11 (`x64` / `x86_64`).
+- **Devices tested on real physical hardware:**
+  - **HyperX Cloud III Wireless**
+  - **NZXT Lift Elite Wireless**
+- **Compatibility scope:** Support depends strictly on implemented protocols (see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)). VandoVolt does **not** claim universal compatibility with all wireless peripherals.
 
 ## Building from Source (Developers)
 

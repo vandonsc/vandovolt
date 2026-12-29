@@ -16,16 +16,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Rust stable (MSVC)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-          components: rustfmt, clippy
-
-      - name: Cache Cargo registry & build
-        uses: Swatinem/rust-cache@v2
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --target x86_64-pc-windows-msvc --component rustfmt --component clippy
+          rustup default stable
 
       - name: Check formatting
         run: cargo fmt --check
@@ -47,10 +44,10 @@ jobs:
         run: ./scripts/package_portable.ps1 -BinaryPath target/x86_64-pc-windows-msvc/release/VandoVolt.exe -OutputDir dist
 
       - name: Upload portable build artifact (no automatic release)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: vandovolt-win64-portable
+          name: vandovolt-windows-x64
           path: |
-            dist/VandoVolt-*-win64-portable.zip
+            dist/VandoVolt-*-windows-x64.zip
             dist/SHA256SUMS.txt
           retention-days: 14

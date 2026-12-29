@@ -300,6 +300,7 @@ mod tests {
 
     #[test]
     fn reading_semantics() {
+        let _guard = i18n::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         i18n::set_language(i18n::Language::PtBr);
         let low = Reading {
             battery: Battery::Exact(10),
