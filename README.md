@@ -2,7 +2,7 @@
 
 *A lightweight, secure and open-source wireless peripheral battery monitor for Windows, built with Rust.*
 
-**VandoVolt** é um monitor de bateria para periféricos sem fio leve, seguro e de código aberto para Windows 11 (`x86_64`), desenvolvido em Rust com APIs nativas Win32/GDI/GDI+ e `hidapi`. A arquitetura é dinâmica: cada dispositivo compatível detectado recebe seu próprio ícone na área de notificação. Protocolos validados em hardware real: **HyperX Cloud III Wireless** e **NZXT Lift Elite Wireless**; protocolos de controles implementados (somente leitura, sem interferência em jogos): **XInput** (Xbox, 8BitDo, GameSir, Flydigi, EasySMX, Logitech em modo XInput), **Sony DualSense / DualShock 4** e **Nintendo Switch Pro / Joy-Con** (detalhes em [`docs/CONTROLLERS.md`](docs/CONTROLLERS.md)).
+**VandoVolt** é um monitor de bateria para periféricos sem fio leve, seguro e de código aberto para Windows 11 (`x86_64`), desenvolvido em Rust com APIs nativas Win32/GDI/GDI+ e `hidapi`. A arquitetura é dinâmica: cada dispositivo compatível detectado recebe seu próprio ícone na área de notificação. Suporta **HyperX Cloud III Wireless** e **NZXT Lift Elite Wireless** (validados em hardware real), **Bluetooth Battery Service** nativo do Windows, **Logitech HID++ 2.0**, **XInput**, **Sony DualSense / DualShock 4** e **Nintendo Switch Pro / Joy-Con** — consulte a matriz honesta de compatibilidade em [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
 ## Compilação e instalação
 

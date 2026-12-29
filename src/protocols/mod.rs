@@ -6,10 +6,12 @@
 //! - treat every report as untrusted input and validate lengths and ranges;
 //! - report approximate levels as `Battery::Approximate`, never as percentages.
 
+pub mod bt_battery;
 pub mod dualsense;
 pub mod dualshock4;
 mod hid_io;
 pub mod hyperx_cloud_iii;
+pub mod logitech_hidpp;
 pub mod nintendo_switch;
 pub mod nzxt_lift_elite;
 pub mod xinput;

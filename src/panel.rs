@@ -583,6 +583,37 @@ unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, glyph: Glyph,
             dot,
             color,
         );
+    } else if glyph == Glyph::Keyboard {
+        // Fluent-style rounded keyboard silhouette inside the 58x58 tile.
+        let body = rounded_path(
+            scale(hwnd, 23) as f32,
+            scale(hwnd, 35) as f32,
+            scale(hwnd, 44) as f32,
+            scale(hwnd, 24) as f32,
+            scale(hwnd, 5) as f32,
+        );
+        if !body.is_null() {
+            GdipDrawPath(graphics, pen, body);
+            GdipDeletePath(body);
+        }
+        let dot = scale(hwnd, 2) as f32 + 0.5;
+        for kx in [30, 38, 46, 54] {
+            fill_ellipse(
+                graphics,
+                scale(hwnd, kx) as f32,
+                scale(hwnd, 42) as f32,
+                dot,
+                color,
+            );
+        }
+        GdipDrawLine(
+            graphics,
+            pen,
+            scale(hwnd, 33) as f32,
+            scale(hwnd, 52) as f32,
+            scale(hwnd, 57) as f32,
+            scale(hwnd, 52) as f32,
+        );
     } else {
         // Neutral battery glyph for categories without a dedicated symbol yet.
         let path = rounded_path(

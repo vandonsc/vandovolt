@@ -15,10 +15,12 @@ Estado: Etapa 03 (arquitetura dinâmica e extensível).
 | `src/protocols/dualsense.rs` | Leitor HID passivo (0 escritas) para Sony DualSense / DualSense Edge. |
 | `src/protocols/dualshock4.rs` | Leitor HID passivo (0 escritas) para Sony DualShock 4. |
 | `src/protocols/nintendo_switch.rs` | Leitor HID passivo (0 escritas) para Nintendo Switch Pro e Joy-Con L/R. |
-| `src/devices.rs` | Descoberta (`detect`) e varredura (`scan`) unificando HID e XInput, com deduplicação e isolamento (`catch_unwind`). |
+| `src/protocols/bt_battery.rs` | Leitor passivo do Bluetooth Battery Service (`cfgmgr32.dll` / `DEVPKEY_Bluetooth_Battery`). |
+| `src/protocols/logitech_hidpp.rs` | Protocolo público Logitech HID++ 2.0 (`0x1004` Unified Battery e `0x1000` Battery Status). |
+| `src/devices.rs` | Descoberta (`detect`) e varredura (`scan`) unificando HID, Logitech HID++, XInput e Bluetooth BAS, com deduplicação e isolamento (`catch_unwind`). |
 | `src/main.rs` | Estado por dispositivo, ícones dinâmicos na bandeja, menu e submenu *Dispositivos*, alertas, temporizadores e mensagens do Windows. |
 | `src/config.rs` | Preferências globais e individuais em `config.ini`, migração e inicialização automática. |
-| `src/icon.rs` / `src/panel.rs` | Renderização vetorial de headset, mouse, gamepad e símbolo genérico, diferenciando níveis exatos e aproximados (`CR`/`BX`/`MD`/`AL`/`CH`). |
+| `src/icon.rs` / `src/panel.rs` | Renderização vetorial de headset, mouse, teclado, gamepad e símbolo genérico, diferenciando níveis exatos e aproximados (`CR`/`BX`/`MD`/`AL`/`CH`). |
 
 ## Fluxo
 

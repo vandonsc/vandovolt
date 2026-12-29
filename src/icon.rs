@@ -212,6 +212,7 @@ unsafe fn draw_badged_device(dc: HDC, glyph: Glyph, size: i32, level: Option<Tra
     match glyph {
         Glyph::Headset => draw_headset(dc, size / 16, size / 16, size * 7 / 8, size * 7 / 8),
         Glyph::Mouse => draw_mouse(dc, size * 9 / 32, size / 32, size * 7 / 16, size * 15 / 16),
+        Glyph::Keyboard => draw_keyboard(dc, size / 16, size * 3 / 16, size * 7 / 8, size * 5 / 8),
         Glyph::Gamepad => draw_gamepad(dc, size / 16, size * 3 / 16, size * 7 / 8, size * 5 / 8),
         Glyph::Generic => {}
     }
@@ -302,10 +303,24 @@ unsafe fn draw_gamepad(dc: HDC, x: i32, y: i32, width: i32, height: i32) {
     MoveToEx(dc, btn2_x, cy - btn_dy, null_mut());
     LineTo(dc, btn2_x + 1, cy - btn_dy);
 }
+unsafe fn draw_keyboard(dc: HDC, x: i32, y: i32, width: i32, height: i32) {
+    let corner = (height / 4).max(SUPERSAMPLE * 2);
+    RoundRect(dc, x, y, x + width, y + height, corner, corner);
+    let top_row = y + height * 3 / 8;
+    let bot_row = y + height * 11 / 16;
+    for frac in [3, 5, 7] {
+        let kx = x + width * frac / 10;
+        MoveToEx(dc, kx, top_row, null_mut());
+        LineTo(dc, kx + 1, top_row);
+    }
+    MoveToEx(dc, x + width * 3 / 10, bot_row, null_mut());
+    LineTo(dc, x + width * 7 / 10, bot_row);
+}
 unsafe fn draw_device_outline(dc: HDC, glyph: Glyph, x: i32, y: i32, width: i32, height: i32) {
     match glyph {
         Glyph::Headset => draw_headset(dc, x, y, width, height),
         Glyph::Mouse => draw_mouse(dc, x, y, width, height),
+        Glyph::Keyboard => draw_keyboard(dc, x, y, width, height),
         Glyph::Gamepad => draw_gamepad(dc, x, y, width, height),
         Glyph::Generic => {}
     }
@@ -356,7 +371,7 @@ unsafe fn draw_integrated_gauge(
         );
         SelectClipRgn(dc, null_mut());
         DeleteObject(region as _);
-    } else if glyph == Glyph::Gamepad {
+    } else if matches!(glyph, Glyph::Gamepad | Glyph::Keyboard) {
         let pad_y = size * 3 / 16;
         let pad_h = size * 5 / 8;
         let gap = (size / 24).max(SUPERSAMPLE);
@@ -366,7 +381,11 @@ unsafe fn draw_integrated_gauge(
             right: x + width - gap,
             bottom: pad_y + pad_h - gap,
         };
-        let corner = (pad_h * 4 / 5).max(SUPERSAMPLE * 2);
+        let corner = if glyph == Glyph::Gamepad {
+            (pad_h * 4 / 5).max(SUPERSAMPLE * 2)
+        } else {
+            (pad_h / 4).max(SUPERSAMPLE * 2)
+        };
         let region = CreateRoundRectRgn(
             inner.left,
             inner.top,
@@ -431,7 +450,9 @@ unsafe fn draw_integrated_gauge(
     let previous_pen = SelectObject(dc, outline_pen as _);
     match glyph {
         Glyph::Headset => draw_device_outline(dc, glyph, x, y, width, height),
-        Glyph::Gamepad => draw_device_outline(dc, glyph, x, size * 3 / 16, width, size * 5 / 8),
+        Glyph::Gamepad | Glyph::Keyboard => {
+            draw_device_outline(dc, glyph, x, size * 3 / 16, width, size * 5 / 8)
+        }
         Glyph::Mouse | Glyph::Generic => {
             let mouse_width = width * 5 / 7;
             draw_device_outline(

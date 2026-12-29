@@ -94,6 +94,9 @@ fn scan_hid() -> Option<Vec<Detected>> {
             }
         }
     }
+    for detected in protocols::logitech_hidpp::scan_with_api(&api) {
+        merge_detected(&mut found, detected);
+    }
     Some(found)
 }
 
@@ -118,6 +121,15 @@ pub fn detect() -> Option<Vec<DeviceInfo>> {
             push_unique_info(&mut found, device);
         }
     }
+    if let Some(bt) = catch_unwind(AssertUnwindSafe(protocols::bt_battery::detect))
+        .ok()
+        .flatten()
+    {
+        any_ok = true;
+        for device in bt {
+            push_unique_info(&mut found, device);
+        }
+    }
 
     any_ok.then_some(found)
 }
@@ -139,6 +151,15 @@ pub fn scan() -> Option<Vec<Detected>> {
     {
         any_ok = true;
         for device in xinput {
+            merge_detected(&mut found, device);
+        }
+    }
+    if let Some(bt) = catch_unwind(AssertUnwindSafe(protocols::bt_battery::scan))
+        .ok()
+        .flatten()
+    {
+        any_ok = true;
+        for device in bt {
             merge_detected(&mut found, device);
         }
     }

@@ -18,7 +18,7 @@ Legenda de status:
 | 02 | Renomeação completa para VandoVolt | **Concluída** |
 | 03 | Arquitetura dinâmica e extensível | **Concluída** |
 | 04 | Suporte amplo a controles | **Concluída** |
-| 05 | Compatibilidade com outros periféricos | **Pendente** |
+| 05 | Compatibilidade com outros periféricos | **Concluída** |
 | 06 | Auditoria e hardening de segurança | **Pendente** |
 | 07 | Desempenho e confiabilidade | **Pendente** |
 | 08 | Preparação para publicação no GitHub | **Pendente** |
@@ -89,11 +89,16 @@ Legenda de status:
 ---
 
 ### ETAPA 05 — Compatibilidade com outros periféricos
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Implementar Bluetooth Battery Service (GATT `0x180F` / `0x2A19` / propriedades PnP/DevProp equivalentes no Windows) quando disponível.
-  - Investigar e implementar protocolos documentados/open source (respeitando licenças e atribuições em `THIRD_PARTY_NOTICES.md`) para fabricantes prioritários (Logitech HID++, Razer, Corsair, SteelSeries, HyperX, NZXT, ASUS, Keychron, Glorious, etc.), sem jamais enviar comandos proprietários desconhecidos.
-  - Manter matriz rigorosa de compatibilidade (*implementado*, *testado*, *parcial*, *não suportado*).
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Implementado **Bluetooth Battery Service** nativo (`src/protocols/bt_battery.rs`) via `cfgmgr32.dll` (`LOAD_LIBRARY_SEARCH_SYSTEM32`) lendo `DEVPKEY_Bluetooth_Battery` somente em dispositivos Bluetooth presentes que efetivamente reportam bateria `0..=100`, com deduplicação por endereço MAC Bluetooth e inferência de categoria.
+  - Implementado protocolo público **Logitech HID++ 2.0** (`src/protocols/logitech_hidpp.rs`) para `VID 0x046D`, `UsagePage 0xFF00`, `Usage 0x0002`, consultando estritamente as features somente-leitura `0x1004` (*Unified Battery*) e `0x1000` (*Battery Status*) com suporte a receptores Unifying/Bolt/Lightspeed e dispositivos diretos.
+  - Adicionado ícone vetorial de teclado (`Glyph::Keyboard`) nos 3 estilos da bandeja (`src/icon.rs`) e no painel flutuante (`src/panel.rs`).
+  - Criada matriz oficial e honesta de compatibilidade em `docs/COMPATIBILITY.md` cobrindo Logitech, Razer, Corsair, SteelSeries, HyperX, NZXT, ASUS, Keychron, Glorious, JBL, Redragon, Microsoft e controles, separando **Testado**, **Implementado**, **Parcial** e **Não suportado**, sem enviar comandos proprietários desconhecidos.
+  - Protocolos validados (`hyperx_cloud_iii.rs` e `nzxt_lift_elite.rs`) preservados intactos; testes unitários ampliados de 20 para 25.
+- **Observações / Pendências registradas para acompanhamento:**
+  - Bluetooth Battery Service e Logitech HID++ 2.0 foram validados via testes unitários e compilação limpa; validação em hardware real depende de testes com dispositivos físicos desses fabricantes.
+  - Dongles proprietários 2.4 GHz sem especificação aberta verificada permanecem marcados como **Não suportado** por segurança.
 
 ---
 

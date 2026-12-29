@@ -56,8 +56,9 @@ impl Category {
         match self {
             Self::Headset | Self::Headphones => Glyph::Headset,
             Self::Mouse => Glyph::Mouse,
+            Self::Keyboard => Glyph::Keyboard,
             Self::Gamepad => Glyph::Gamepad,
-            _ => Glyph::Generic,
+            Self::Other => Glyph::Generic,
         }
     }
 }
@@ -67,6 +68,7 @@ impl Category {
 pub enum Glyph {
     Headset,
     Mouse,
+    Keyboard,
     Gamepad,
     Generic,
 }
