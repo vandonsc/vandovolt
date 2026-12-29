@@ -593,86 +593,92 @@ unsafe fn popup_menu(hwnd: HWND) {
     add_devices_submenu(menu, &devices);
 
     let styles = CreatePopupMenu();
-    add_item(
-        styles,
-        IDM_STYLE_ICON_PERCENT,
-        s.menu_style_icon_percent,
-        MF_STRING | checked(config.style == Style::IconPercent),
-    );
-    add_item(
-        styles,
-        IDM_STYLE_PERCENT,
-        s.menu_style_percent,
-        MF_STRING | checked(config.style == Style::Percent),
-    );
-    add_item(
-        styles,
-        IDM_STYLE_GAUGE,
-        s.menu_style_gauge,
-        MF_STRING | checked(config.style == Style::Gauge),
-    );
-    AppendMenuW(
-        menu,
-        MF_POPUP,
-        styles as usize,
-        w(s.menu_display_style).as_ptr(),
-    );
-
-    let intervals = CreatePopupMenu();
-    for minutes in [1u32, 5, 10, 15, 30] {
-        let label = if minutes == 1 {
-            s.menu_1_minute.into()
-        } else {
-            format!(
-                "{} {}{}",
-                minutes,
-                s.menu_minutes_word,
-                if minutes == 5 {
-                    s.menu_default_suffix
-                } else {
-                    ""
-                }
-            )
-        };
+    if !styles.is_null() {
         add_item(
-            intervals,
-            IDM_INTERVAL_BASE + minutes as usize,
-            &label,
-            MF_STRING | checked(config.interval_minutes == minutes),
+            styles,
+            IDM_STYLE_ICON_PERCENT,
+            s.menu_style_icon_percent,
+            MF_STRING | checked(config.style == Style::IconPercent),
+        );
+        add_item(
+            styles,
+            IDM_STYLE_PERCENT,
+            s.menu_style_percent,
+            MF_STRING | checked(config.style == Style::Percent),
+        );
+        add_item(
+            styles,
+            IDM_STYLE_GAUGE,
+            s.menu_style_gauge,
+            MF_STRING | checked(config.style == Style::Gauge),
+        );
+        AppendMenuW(
+            menu,
+            MF_POPUP,
+            styles as usize,
+            w(s.menu_display_style).as_ptr(),
         );
     }
-    AppendMenuW(
-        menu,
-        MF_POPUP,
-        intervals as usize,
-        w(s.menu_update_interval).as_ptr(),
-    );
+
+    let intervals = CreatePopupMenu();
+    if !intervals.is_null() {
+        for minutes in [1u32, 5, 10, 15, 30] {
+            let label = if minutes == 1 {
+                s.menu_1_minute.into()
+            } else {
+                format!(
+                    "{} {}{}",
+                    minutes,
+                    s.menu_minutes_word,
+                    if minutes == 5 {
+                        s.menu_default_suffix
+                    } else {
+                        ""
+                    }
+                )
+            };
+            add_item(
+                intervals,
+                IDM_INTERVAL_BASE + minutes as usize,
+                &label,
+                MF_STRING | checked(config.interval_minutes == minutes),
+            );
+        }
+        AppendMenuW(
+            menu,
+            MF_POPUP,
+            intervals as usize,
+            w(s.menu_update_interval).as_ptr(),
+        );
+    }
 
     let languages = CreatePopupMenu();
-    add_item(
-        languages,
-        IDM_LANG_AUTO,
-        s.menu_lang_auto,
-        MF_STRING | checked(config.language == Language::Auto),
-    );
-    add_item(
-        languages,
-        IDM_LANG_PT_BR,
-        "Português (Brasil)",
-        MF_STRING | checked(config.language == Language::PtBr),
-    );
-    add_item(
-        languages,
-        IDM_LANG_EN,
-        "English",
-        MF_STRING | checked(config.language == Language::En),
-    );
-    AppendMenuW(
-        menu,
-        MF_POPUP,
-        languages as usize,
-        w(s.menu_language).as_ptr(),
-    );
+    if !languages.is_null() {
+        add_item(
+            languages,
+            IDM_LANG_AUTO,
+            s.menu_lang_auto,
+            MF_STRING | checked(config.language == Language::Auto),
+        );
+        add_item(
+            languages,
+            IDM_LANG_PT_BR,
+            "Português (Brasil)",
+            MF_STRING | checked(config.language == Language::PtBr),
+        );
+        add_item(
+            languages,
+            IDM_LANG_EN,
+            "English",
+            MF_STRING | checked(config.language == Language::En),
+        );
+        AppendMenuW(
+            menu,
+            MF_POPUP,
+            languages as usize,
+            w(s.menu_language).as_ptr(),
+        );
+    }
 
     add_item(
         menu,

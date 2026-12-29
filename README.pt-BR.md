@@ -12,7 +12,7 @@ O **VandoVolt** executa discretamente na área de notificação do Windows 11 (*
 
 ### Destaques
 
-- **Extremamente leve:** ~`2,82 MB` de memória privada, `0%` de CPU em repouso, `7` objetos GDI e executável único de `371 KB` (veja as [medições reais](docs/PERFORMANCE.md)).
+- **Extremamente leve:** ~`2,82 MB` de memória privada, `0%` de CPU em repouso, `7` objetos GDI e executável único de `378 KB` (veja as [medições reais](docs/PERFORMANCE.md)).
 - **100% Offline e Privado:** Zero conexões de rede, zero analytics, zero publicidade e nenhuma atualização remota automática.
 - **Segurança por Design:** Manifesto `asInvoker` (sem exigir UAC/administrador), proteção contra DLL hijacking (`LOAD_LIBRARY_SEARCH_SYSTEM32`), gravação atômica limitada a 64 KB e zero comandos proprietários desconhecidos (veja [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) e [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md)).
 - **Visual Windows 11 (*Fluent Native*):** Suporte automático aos temas claro e escuro (`AppsUseLightTheme`), Per-Monitor DPI V2, ícones renderizados em 4× com antialiasing em 3 estilos (*Ícone + porcentagem*, *Somente porcentagem* e *Ícone com indicador de carga*) e painel flutuante sob demanda ao passar o mouse.

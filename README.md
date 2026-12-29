@@ -12,7 +12,7 @@
 
 ### Key Highlights
 
-- **Ultra-lightweight:** ~`2.82 MB` private memory, `0%` idle CPU, `7` GDI objects, `371 KB` standalone executable (see [real measurements](docs/PERFORMANCE.md)).
+- **Ultra-lightweight:** ~`2.82 MB` private memory, `0%` idle CPU, `7` GDI objects, `378 KB` standalone executable (see [real measurements](docs/PERFORMANCE.md)).
 - **100% Offline & Private:** Zero network connections, zero analytics, zero ads, no automatic remote updates.
 - **Security by Design:** Embedded `asInvoker` manifest (no UAC admin required), `LOAD_LIBRARY_SEARCH_SYSTEM32` DLL protection, bounded atomic config I/O, and zero unverified proprietary commands (see [Threat Model](docs/THREAT_MODEL.md) & [Security Audit](docs/SECURITY_AUDIT.md)).
 - **Windows 11 Fluent Native Design:** Automatic light/dark theme (`AppsUseLightTheme`), Per-Monitor DPI Awareness V2, 4× supersampled antialiased tray icons in 3 styles (*Icon + percentage*, *Percentage only*, *Integrated charge gauge*), and an on-demand hover panel.

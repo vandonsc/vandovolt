@@ -146,6 +146,10 @@ pub struct Strings {
     pub menu_hover_panel: &'static str,
     pub menu_refresh_now: &'static str,
     pub menu_exit: &'static str,
+
+    pub xinput_name_prefix: &'static str,
+    pub xinput_model_prefix: &'static str,
+    pub bt_default_name: &'static str,
 }
 
 static PT_BR: Strings = Strings {
@@ -236,6 +240,10 @@ static PT_BR: Strings = Strings {
     menu_hover_panel: "Exibir painel de bateria ao passar o mouse",
     menu_refresh_now: "Atualizar agora",
     menu_exit: "Sair",
+
+    xinput_name_prefix: "Controle XInput",
+    xinput_model_prefix: "Controle sem fio (slot",
+    bt_default_name: "Dispositivo Bluetooth",
 };
 
 static EN: Strings = Strings {
@@ -326,6 +334,10 @@ static EN: Strings = Strings {
     menu_hover_panel: "Show battery panel on hover",
     menu_refresh_now: "Refresh now",
     menu_exit: "Exit",
+
+    xinput_name_prefix: "XInput Controller",
+    xinput_model_prefix: "Wireless controller (slot",
+    bt_default_name: "Bluetooth Device",
 };
 
 pub fn t() -> &'static Strings {

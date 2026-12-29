@@ -9,11 +9,13 @@
 
 use crate::{
     devices::Detected,
+    i18n,
     model::{Battery, Category, ChargeState, Connection, DeviceId, DeviceInfo, Reading},
 };
 use std::{ffi::c_void, ptr::null_mut, sync::OnceLock};
-use windows_sys::Win32::System::LibraryLoader::{
-    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+use windows_sys::Win32::{
+    Foundation::FreeLibrary,
+    System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
 };
 
 const CR_SUCCESS: u32 = 0;
@@ -107,24 +109,30 @@ fn load_api() -> Option<&'static CfgMgrApi> {
             }
             unsafe {
                 let s1 =
-                    GetProcAddress(module, c"CM_Get_Device_ID_List_SizeW".as_ptr() as *const u8)?;
-                let s2 = GetProcAddress(module, c"CM_Get_Device_ID_ListW".as_ptr() as *const u8)?;
-                let s3 = GetProcAddress(module, c"CM_Locate_DevNodeW".as_ptr() as *const u8)?;
-                let s4 = GetProcAddress(module, c"CM_Get_DevNode_PropertyW".as_ptr() as *const u8)?;
-                Some(CfgMgrApi {
-                    get_id_list_size: std::mem::transmute::<*const c_void, GetIdListSizeFn>(
-                        s1 as *const c_void,
-                    ),
-                    get_id_list: std::mem::transmute::<*const c_void, GetIdListFn>(
-                        s2 as *const c_void,
-                    ),
-                    locate_devnode: std::mem::transmute::<*const c_void, LocateDevNodeFn>(
-                        s3 as *const c_void,
-                    ),
-                    get_devnode_prop: std::mem::transmute::<*const c_void, GetDevNodePropFn>(
-                        s4 as *const c_void,
-                    ),
-                })
+                    GetProcAddress(module, c"CM_Get_Device_ID_List_SizeW".as_ptr() as *const u8);
+                let s2 = GetProcAddress(module, c"CM_Get_Device_ID_ListW".as_ptr() as *const u8);
+                let s3 = GetProcAddress(module, c"CM_Locate_DevNodeW".as_ptr() as *const u8);
+                let s4 = GetProcAddress(module, c"CM_Get_DevNode_PropertyW".as_ptr() as *const u8);
+                match (s1, s2, s3, s4) {
+                    (Some(s1), Some(s2), Some(s3), Some(s4)) => Some(CfgMgrApi {
+                        get_id_list_size: std::mem::transmute::<*const c_void, GetIdListSizeFn>(
+                            s1 as *const c_void,
+                        ),
+                        get_id_list: std::mem::transmute::<*const c_void, GetIdListFn>(
+                            s2 as *const c_void,
+                        ),
+                        locate_devnode: std::mem::transmute::<*const c_void, LocateDevNodeFn>(
+                            s3 as *const c_void,
+                        ),
+                        get_devnode_prop: std::mem::transmute::<*const c_void, GetDevNodePropFn>(
+                            s4 as *const c_void,
+                        ),
+                    }),
+                    _ => {
+                        FreeLibrary(module);
+                        None
+                    }
+                }
             }
         })
         .as_ref()
@@ -340,7 +348,7 @@ pub fn scan() -> Option<Vec<Detected>> {
         };
         let raw_name = read_string_prop(api, devinst, &DEVPKEY_DEVICE_FRIENDLY_NAME)
             .or_else(|| read_string_prop(api, devinst, &DEVPKEY_DEVICE_DESC))
-            .unwrap_or_else(|| "Dispositivo Bluetooth".into());
+            .unwrap_or_else(|| i18n::t().bt_default_name.into());
         let name = clean_display_name(&raw_name);
         let Some(id) = stable_bt_id(&instance_id, &name) else {
             continue;

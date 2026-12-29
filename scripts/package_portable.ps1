@@ -34,9 +34,9 @@ try {
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
     Copy-Item $BinaryPath (Join-Path $stageDir "VandoVolt.exe")
-    foreach ($doc in @("README.md", "README.pt-BR.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md")) {
-        if (Test-Path $doc) {
-            Copy-Item $doc (Join-Path $stageDir $doc)
+    foreach ($extra in @("instalar.cmd", "desinstalar.cmd", "README.md", "README.pt-BR.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "SECURITY.md")) {
+        if (Test-Path $extra) {
+            Copy-Item $extra (Join-Path $stageDir $extra)
         }
     }
 

@@ -1,6 +1,6 @@
 # Arquitetura do VandoVolt
 
-Estado: Etapa 03 (arquitetura dinâmica e extensível).
+Estado: Etapa 09 (pronto para pré-lançamento).
 
 ## Módulos
 
@@ -20,7 +20,8 @@ Estado: Etapa 03 (arquitetura dinâmica e extensível).
 | `src/devices.rs` | Descoberta (`detect`) e varredura (`scan`) unificando HID, Logitech HID++, XInput e Bluetooth BAS, com deduplicação e isolamento (`catch_unwind`). |
 | `src/main.rs` | Estado por dispositivo, ícones dinâmicos na bandeja, menu e submenu *Dispositivos*, alertas, temporizadores e mensagens do Windows. |
 | `src/config.rs` | Preferências globais e individuais em `config.ini`, migração e inicialização automática. |
-| `src/icon.rs` / `src/panel.rs` | Renderização vetorial de headset, mouse, teclado, gamepad e símbolo genérico, diferenciando níveis exatos e aproximados (`CR`/`BX`/`MD`/`AL`/`CH`). |
+| `src/i18n.rs` | Internacionalização leve (`pt-BR` e `en`) com detecção automática via `GetUserDefaultUILanguage`. |
+| `src/icon.rs` / `src/panel.rs` | Renderização vetorial de headset, mouse, teclado, gamepad e símbolo genérico, diferenciando níveis exatos e aproximados (`CR`/`BX`/`MD`/`AL`/`CH` ou `CR`/`LO`/`MD`/`HI`/`FL`). |
 
 ## Fluxo
 
@@ -60,8 +61,7 @@ IDs são validados (`[a-z0-9._-]`, até 64 caracteres) e o arquivo aceita no má
 4. Registre o descritor em `protocols::ALL` e adicione testes de parsing com frames válidos e inválidos.
 5. Atualize a matriz de compatibilidade e só classifique o modelo como **testado** depois da validação em hardware real.
 
-## Limitações conhecidas (Etapa 03)
+## Limitações conhecidas
 
-- Duas unidades idênticas do mesmo modelo são tratadas como um único dispositivo, porque o identificador vem do modelo, não do número de série (comportamento original preservado).
-- Leituras aproximadas aparecem como texto no painel e no tooltip. Na bandeja compacta, elas usam o estado neutro (`--`) até existir um protocolo aproximado real (Etapa 04).
-- Categorias sem símbolo próprio (teclado, controle e outros) usam a representação numérica na bandeja e um símbolo de bateria no painel.
+- Duas unidades idênticas do mesmo modelo USB HID sem número de série diferenciado são tratadas como um único dispositivo (comportamento original preservado).
+- Categorias genéricas (`Category::Other`) usam a representação numérica na bandeja e um símbolo de bateria no painel.

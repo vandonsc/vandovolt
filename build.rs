@@ -38,6 +38,11 @@ fn main() {
         parts.next().unwrap_or(0),
         0,
     );
+    let manifest_arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86_64") => "amd64",
+        Ok("aarch64") => "arm64",
+        _ => "x86",
+    };
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("output directory"));
     let icon = manifest.join("assets/branding/vandovolt.ico");
@@ -46,9 +51,10 @@ fn main() {
     let manifest_file = output.join("vandovolt.manifest");
     let manifest_resource_path = manifest_file.to_string_lossy().replace('\\', "/");
     let compiled = output.join("vandovolt.res");
-    let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    let manifest_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="0.1.0.0" processorArchitecture="amd64" name="vandonsc.VandoVolt" type="win32"/>
+  <assemblyIdentity version="{}.{}.{}.{}" processorArchitecture="{}" name="vandonsc.VandoVolt" type="win32"/>
   <description>VandoVolt</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -65,11 +71,13 @@ fn main() {
   </application>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
-      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+      <supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}"/>
     </application>
   </compatibility>
 </assembly>
-"#;
+"#,
+        numbers.0, numbers.1, numbers.2, numbers.3, manifest_arch
+    );
     fs::write(&manifest_file, manifest_xml).expect("write Windows application manifest");
     let contents = format!(
         r#"1 ICON "{}"

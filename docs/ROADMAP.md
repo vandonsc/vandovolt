@@ -22,7 +22,7 @@ Legenda de status:
 | 06 | Auditoria e hardening de segurança | **Concluída** |
 | 07 | Desempenho e confiabilidade | **Concluída** |
 | 08 | Preparação para publicação no GitHub | **Concluída** |
-| 09 | Auditoria final independente | **Pendente** |
+| 09 | Auditoria final independente | **Concluída** |
 
 ---
 
@@ -144,7 +144,12 @@ Legenda de status:
 ---
 
 ### ETAPA 09 — Auditoria final independente
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Revisão crítica ponta a ponta (preferencialmente em nova sessão independente) cobrindo segurança, protocolos, concorrência, recursos, privacidade, performance, compatibilidade, instalação/desinstalação, licenças, CI/CD, documentação e integridade do executável.
-  - Classificar achados por severidade em `docs/PRE_RELEASE_AUDIT.md` e bloquear lançamento caso reste qualquer item Crítico ou Alto não tratado.
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Auditoria crítica independente executada em contexto isolado cobrindo todas as 15 áreas obrigatórias, complementada por inspeção PE (`dumpbin /dependents` e `/headers` comprovando zero DLLs de rede, ASLR/HEASLR/DEP e subsistema Windows GUI).
+  - Classificação completa de achados por severidade em `docs/PRE_RELEASE_AUDIT.md`.
+  - Correção e revalidação de **100% dos achados Altos** (`instalar.cmd` + inclusão de `instalar.cmd`/`desinstalar.cmd` no ZIP portátil) e dos achados Médios/Baixos aplicáveis (`GetMonitorInfoW`/`clamp`, manifesto dinâmico em `build.rs`, i18n em `xinput.rs`/`bt_battery.rs`, `GdipCreatePath`, remoção dos últimos `.unwrap()` em `GDIPLUS_TOKEN`, `CreatePopupMenu` null-guards, `FreeLibrary` em erro e sincronização documental).
+  - Veredito final: **0 problemas Críticos e 0 problemas Altos abertos**; projeto pronto para revisão final do proprietário e eventual publicação controlada.
+- **Observações / Pendências registradas para acompanhamento:**
+  - Recomenda-se fixar SHAs nas actions de `.github/workflows/` após o primeiro push e validar `cargo-audit`/`cargo-deny` na primeira execução do workflow `Security Audit` no GitHub.
+  - Nenhum `git push`, `git merge` ou publicação de release foi executado automaticamente.

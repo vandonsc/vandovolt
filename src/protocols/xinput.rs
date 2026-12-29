@@ -11,13 +11,14 @@
 
 use crate::{
     devices::Detected,
+    i18n,
     model::{
         ApproxLevel, Battery, Category, ChargeState, Connection, DeviceId, DeviceInfo, Reading,
     },
 };
 use std::{ffi::c_void, ptr::null_mut, sync::OnceLock};
 use windows_sys::Win32::{
-    Foundation::ERROR_SUCCESS,
+    Foundation::{FreeLibrary, ERROR_SUCCESS},
     System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
 };
 
@@ -73,6 +74,10 @@ fn load_xinput() -> Option<GetBatteryInfoFn> {
                     unsafe { std::mem::transmute(symbol as *const c_void) };
                 return Some(func);
             }
+            // SAFETY: `module` was loaded above and is not retained on symbol-lookup failure.
+            unsafe {
+                FreeLibrary(module);
+            }
         }
         None
     })
@@ -80,11 +85,12 @@ fn load_xinput() -> Option<GetBatteryInfoFn> {
 
 fn slot_info(slot: u32) -> Option<DeviceInfo> {
     let number = slot + 1;
+    let s = i18n::t();
     Some(DeviceInfo {
         id: DeviceId::new(&format!("xinput-gamepad-{number}"))?,
-        name: format!("Controle XInput {number}"),
+        name: format!("{} {number}", s.xinput_name_prefix),
         manufacturer: "XInput".into(),
-        model: format!("Controle sem fio (slot {number})"),
+        model: format!("{} {number})", s.xinput_model_prefix),
         category: Category::Gamepad,
         connection: Connection::XInput,
         legacy_uid: None,

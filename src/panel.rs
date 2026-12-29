@@ -156,7 +156,7 @@ fn light_theme() -> bool {
 }
 
 unsafe fn start_gdiplus() -> bool {
-    let mut token = GDIPLUS_TOKEN.lock().unwrap();
+    let mut token = GDIPLUS_TOKEN.lock().unwrap_or_else(|p| p.into_inner());
     if *token != 0 {
         return true;
     }
@@ -170,7 +170,7 @@ unsafe fn start_gdiplus() -> bool {
 }
 
 const PANEL_WINDOW_CLASS: &str = "VandoVoltHoverPanel";
-const PANEL_WINDOW_TITLE: &str = "VandoVolt — Painel de bateria";
+const PANEL_WINDOW_TITLE: &str = "VandoVolt";
 
 pub unsafe fn create(instance: HINSTANCE) -> HWND {
     if !start_gdiplus() {
@@ -213,7 +213,7 @@ pub unsafe fn destroy(hwnd: HWND) {
     if !hwnd.is_null() {
         DestroyWindow(hwnd);
     }
-    let mut token = GDIPLUS_TOKEN.lock().unwrap();
+    let mut token = GDIPLUS_TOKEN.lock().unwrap_or_else(|p| p.into_inner());
     if *token != 0 {
         GdiplusShutdown(*token);
         *token = 0;
@@ -240,9 +240,12 @@ pub unsafe fn show(panel: HWND, owner: HWND, uid: u32, view: View) -> bool {
     let monitor = MonitorFromRect(&icon_rect, MONITOR_DEFAULTTONEAREST);
     let mut info: MONITORINFO = zeroed();
     info.cbSize = size_of::<MONITORINFO>() as u32;
-    GetMonitorInfoW(monitor, &mut info);
+    if GetMonitorInfoW(monitor, &mut info) == 0 {
+        return false;
+    }
     let mut x = (icon_rect.left + icon_rect.right - width) / 2;
-    x = x.clamp(info.rcWork.left, info.rcWork.right - width);
+    let max_x = (info.rcWork.right - width).max(info.rcWork.left);
+    x = x.clamp(info.rcWork.left, max_x);
     let mut y = icon_rect.top - height - scale(panel, 10);
     if y < info.rcWork.top {
         y = icon_rect.bottom + scale(panel, 10);
@@ -524,57 +527,59 @@ unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, glyph: Glyph,
         let mut path = null_mut();
         GdipCreatePath(FillModeAlternate, &mut path);
         let cx = scale(hwnd, 45) as f32;
-        let top = scale(hwnd, 24) as f32;
-        let right = scale(hwnd, 59) as f32;
-        let bottom = scale(hwnd, 70) as f32;
-        let left = scale(hwnd, 31) as f32;
-        GdipAddPathBezier(
-            path,
-            cx,
-            top,
-            right,
-            top,
-            right,
-            scale(hwnd, 34) as f32,
-            right,
-            scale(hwnd, 43) as f32,
-        );
-        GdipAddPathBezier(
-            path,
-            right,
-            scale(hwnd, 43) as f32,
-            right,
-            scale(hwnd, 61) as f32,
-            scale(hwnd, 53) as f32,
-            bottom,
-            cx,
-            bottom,
-        );
-        GdipAddPathBezier(
-            path,
-            cx,
-            bottom,
-            scale(hwnd, 37) as f32,
-            bottom,
-            left,
-            scale(hwnd, 61) as f32,
-            left,
-            scale(hwnd, 43) as f32,
-        );
-        GdipAddPathBezier(
-            path,
-            left,
-            scale(hwnd, 43) as f32,
-            left,
-            scale(hwnd, 34) as f32,
-            left,
-            top,
-            cx,
-            top,
-        );
-        GdipClosePathFigure(path);
-        GdipDrawPath(graphics, pen, path);
-        GdipDeletePath(path);
+        if !path.is_null() {
+            let top = scale(hwnd, 24) as f32;
+            let right = scale(hwnd, 59) as f32;
+            let bottom = scale(hwnd, 70) as f32;
+            let left = scale(hwnd, 31) as f32;
+            GdipAddPathBezier(
+                path,
+                cx,
+                top,
+                right,
+                top,
+                right,
+                scale(hwnd, 34) as f32,
+                right,
+                scale(hwnd, 43) as f32,
+            );
+            GdipAddPathBezier(
+                path,
+                right,
+                scale(hwnd, 43) as f32,
+                right,
+                scale(hwnd, 61) as f32,
+                scale(hwnd, 53) as f32,
+                bottom,
+                cx,
+                bottom,
+            );
+            GdipAddPathBezier(
+                path,
+                cx,
+                bottom,
+                scale(hwnd, 37) as f32,
+                bottom,
+                left,
+                scale(hwnd, 61) as f32,
+                left,
+                scale(hwnd, 43) as f32,
+            );
+            GdipAddPathBezier(
+                path,
+                left,
+                scale(hwnd, 43) as f32,
+                left,
+                scale(hwnd, 34) as f32,
+                left,
+                top,
+                cx,
+                top,
+            );
+            GdipClosePathFigure(path);
+            GdipDrawPath(graphics, pen, path);
+            GdipDeletePath(path);
+        }
         GdipDrawLine(
             graphics,
             pen,
