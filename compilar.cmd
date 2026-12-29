@@ -8,9 +8,9 @@ if errorlevel 1 (
  pause
  exit /b 1
 )
-cargo test --target x86_64-pc-windows-msvc
+cargo test --locked --target x86_64-pc-windows-msvc
 if errorlevel 1 goto fail
-cargo build --release --target x86_64-pc-windows-msvc
+cargo build --release --locked --target x86_64-pc-windows-msvc
 if errorlevel 1 goto fail
 echo Executavel: target\x86_64-pc-windows-msvc\release\VandoVolt.exe
 pause

@@ -65,11 +65,14 @@ unsafe fn start_gdiplus() -> bool {
     GdiplusStartup(&mut *token, &input, null_mut()) == 0
 }
 
+const PANEL_WINDOW_CLASS: &str = "VandoVoltHoverPanel";
+const PANEL_WINDOW_TITLE: &str = "VandoVolt — Painel de bateria";
+
 pub unsafe fn create(instance: HINSTANCE) -> HWND {
     if !start_gdiplus() {
         return null_mut();
     }
-    let class = w("VandoVoltHoverPanel");
+    let class = w(PANEL_WINDOW_CLASS);
     let mut wc: WNDCLASSW = zeroed();
     wc.lpfnWndProc = Some(proc);
     wc.hInstance = instance;
@@ -79,7 +82,7 @@ pub unsafe fn create(instance: HINSTANCE) -> HWND {
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         class.as_ptr(),
-        w("VandoVolt - Battery status").as_ptr(),
+        w(PANEL_WINDOW_TITLE).as_ptr(),
         WS_POPUP,
         0,
         0,

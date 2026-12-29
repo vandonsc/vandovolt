@@ -57,8 +57,9 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
+      VALUE "Comments", "A lightweight, secure and open-source wireless peripheral battery monitor for Windows, built with Rust.\0"
       VALUE "CompanyName", "vandonsc\0"
-      VALUE "FileDescription", "Wireless Peripheral Battery Monitor\0"
+      VALUE "FileDescription", "VandoVolt\0"
       VALUE "FileVersion", "{}\0"
       VALUE "InternalName", "VandoVolt\0"
       VALUE "OriginalFilename", "VandoVolt.exe\0"

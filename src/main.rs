@@ -24,6 +24,11 @@ use windows_sys::Win32::{
 
 const UPDATE: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
+const APP_NAME: &str = "VandoVolt";
+const SINGLE_INSTANCE_MUTEX: &str = "Local\\VandoVolt";
+const MESSAGE_WINDOW_CLASS: &str = "VandoVoltMessageWindow";
+const LEGACY_MESSAGE_WINDOW_CLASS: &str = "PeripheralBatteryMessageWindow";
+const LEGACY_WINDOW_TITLE: &str = "Peripheral Battery";
 const DEVICE_IDS: [u32; 2] = [1, 2];
 const DEVICE_NAMES: [&str; 2] = ["HyperX Cloud III Wireless", "NZXT Lift Elite Wireless"];
 const IDM_STYLE_ICON_PERCENT: usize = 101;
@@ -111,7 +116,7 @@ unsafe fn update_icon(hwnd: HWND, index: usize, operation: u32) {
     };
     copy_w(
         &mut data.szTip,
-        &format!("{} — {}", DEVICE_NAMES[index], status),
+        &format!("{APP_NAME} — {}: {status}", DEVICE_NAMES[index]),
     );
     Shell_NotifyIconW(operation, &data);
     if operation == NIM_ADD {
@@ -136,7 +141,10 @@ unsafe fn delete_icons(hwnd: HWND) {
 unsafe fn alert(hwnd: HWND, index: usize, level: Level) {
     let mut data = notify_data(hwnd, DEVICE_IDS[index]);
     data.uFlags = NIF_INFO;
-    copy_w(&mut data.szInfoTitle, "VandoVolt — Bateria baixa");
+    copy_w(
+        &mut data.szInfoTitle,
+        &format!("{APP_NAME} — Bateria baixa"),
+    );
     copy_w(
         &mut data.szInfo,
         &format!("{}: {}%", DEVICE_NAMES[index], level.percent),
@@ -153,7 +161,7 @@ unsafe fn popup_menu(hwnd: HWND) {
     let config = settings();
     let levels = *LEVELS.lock().unwrap();
     let menu = CreatePopupMenu();
-    add_item(menu, 0, "VandoVolt", MF_STRING | MF_DISABLED);
+    add_item(menu, 0, APP_NAME, MF_STRING | MF_DISABLED);
     let headset = levels[0].map_or_else(
         || "Headset: indisponível".into(),
         |l| {
@@ -464,21 +472,42 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+unsafe fn close_legacy_instance() {
+    let class = w(LEGACY_MESSAGE_WINDOW_CLASS);
+    let title = w(LEGACY_WINDOW_TITLE);
+    let legacy = FindWindowW(class.as_ptr(), title.as_ptr());
+    if !legacy.is_null() {
+        let mut result = 0usize;
+        SendMessageTimeoutW(
+            legacy,
+            WM_CLOSE,
+            0,
+            0,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            1000,
+            &mut result,
+        );
+    }
+}
+
 fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let mutex = CreateMutexW(null(), 0, w("Local\\VandoVolt").as_ptr());
+        let mutex_name = w(SINGLE_INSTANCE_MUTEX);
+        let mutex = CreateMutexW(null(), 0, mutex_name.as_ptr());
         if mutex.is_null() {
             return;
         }
-        if GetLastError() == 183 {
+        if GetLastError() == ERROR_ALREADY_EXISTS {
             CloseHandle(mutex);
             return;
         }
+        close_legacy_instance();
         *SETTINGS.lock().unwrap() = Some(Config::load());
-        *TASKBAR_CREATED.lock().unwrap() = RegisterWindowMessageW(w("TaskbarCreated").as_ptr());
+        let taskbar_msg = w("TaskbarCreated");
+        *TASKBAR_CREATED.lock().unwrap() = RegisterWindowMessageW(taskbar_msg.as_ptr());
         let instance = GetModuleHandleW(null());
-        let class = w("VandoVoltMessageWindow");
+        let class = w(MESSAGE_WINDOW_CLASS);
         let mut window_class: WNDCLASSW = zeroed();
         window_class.lpfnWndProc = Some(window_proc);
         window_class.hInstance = instance;
@@ -488,10 +517,11 @@ fn main() {
             return;
         }
         // This window is never shown; it only receives shell, timer and application messages.
+        let window_title = w(APP_NAME);
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class.as_ptr(),
-            w("VandoVolt").as_ptr(),
+            window_title.as_ptr(),
             WS_OVERLAPPED,
             0,
             0,
