@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main, staging, development]
+  pull_request:
+    branches: [main, staging, development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Test & Portable Artifact (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Cargo check
+        run: cargo check --locked --target x86_64-pc-windows-msvc
+
+      - name: Clippy lints
+        run: cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+
+      - name: Run unit & security tests
+        run: cargo test --locked --target x86_64-pc-windows-msvc
+
+      - name: Build release binary
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Build portable package & SHA-256 checksums
+        shell: pwsh
+        run: ./scripts/package_portable.ps1 -BinaryPath target/x86_64-pc-windows-msvc/release/VandoVolt.exe -OutputDir dist
+
+      - name: Upload portable build artifact (no automatic release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vandovolt-win64-portable
+          path: |
+            dist/VandoVolt-*-win64-portable.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14

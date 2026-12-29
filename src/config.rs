@@ -1,4 +1,4 @@
-use crate::model::is_valid_device_id;
+use crate::{i18n::Language, model::is_valid_device_id};
 use std::{
     env, fs,
     io::Read,
@@ -79,6 +79,7 @@ pub struct Config {
     pub start_with_windows: bool,
     pub alerts: bool,
     pub hover_panel: bool,
+    pub language: Language,
 }
 
 fn w(value: &str) -> Vec<u16> {
@@ -247,6 +248,13 @@ fn parse_ini(text: &str, config: &mut Config, prefs: &mut Vec<DevicePref>) {
             "startup" => config.start_with_windows = value.trim() == "true",
             "alerts" => config.alerts = value.trim() != "false",
             "hover_panel" => config.hover_panel = value.trim() != "false",
+            "language" => {
+                config.language = match value.trim().to_ascii_lowercase().as_str() {
+                    "pt-br" | "pt_br" | "pt" => Language::PtBr,
+                    "en" | "en-us" | "en_us" => Language::En,
+                    _ => Language::Auto,
+                }
+            }
             other => {
                 let Some((id, field)) = other
                     .strip_prefix(DEVICE_KEY_PREFIX)
@@ -273,6 +281,7 @@ impl Default for Config {
             start_with_windows: startup_exists(),
             alerts: true,
             hover_panel: true,
+            language: Language::Auto,
         }
     }
 }
@@ -300,8 +309,13 @@ impl Config {
             Style::Percent => "percent",
             Style::Gauge => "gauge",
         };
+        let language = match self.language {
+            Language::Auto => "auto",
+            Language::PtBr => "pt-BR",
+            Language::En => "en",
+        };
         let mut text = format!(
-            "style={style}\ninterval={}\nstartup={}\nalerts={}\nhover_panel={}\n",
+            "style={style}\ninterval={}\nstartup={}\nalerts={}\nhover_panel={}\nlanguage={language}\n",
             self.interval_minutes, self.start_with_windows, self.alerts, self.hover_panel
         );
         for pref in prefs
@@ -447,6 +461,7 @@ mod tests {
             start_with_windows: true,
             alerts: false,
             hover_panel: false,
+            language: Language::En,
         };
         let mut prefs = Vec::new();
         update_pref(&mut prefs, "nzxt-lift-elite-wireless", |p| {
@@ -462,6 +477,7 @@ mod tests {
             start_with_windows: false,
             alerts: true,
             hover_panel: true,
+            language: Language::Auto,
         };
         let mut parsed_prefs = Vec::new();
         parse_ini(&serialized, &mut parsed, &mut parsed_prefs);
@@ -488,6 +504,7 @@ mod tests {
             start_with_windows: false,
             alerts: true,
             hover_panel: true,
+            language: Language::Auto,
         };
         let mut prefs = Vec::new();
         parse_ini(
@@ -516,6 +533,7 @@ mod tests {
             start_with_windows: false,
             alerts: true,
             hover_panel: true,
+            language: Language::Auto,
         };
         let mut prefs = Vec::new();
         parse_ini(

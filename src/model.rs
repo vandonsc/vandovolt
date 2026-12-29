@@ -3,6 +3,8 @@
 //! Battery information is modelled honestly: protocols that only expose coarse
 //! levels must report `Battery::Approximate`, never an invented percentage.
 
+use crate::i18n;
+
 /// Exact readings at or below this value are treated as low battery.
 pub const LOW_BATTERY_PERCENT: u8 = 10;
 const MAX_DEVICE_ID_LEN: usize = 64;
@@ -43,13 +45,14 @@ pub enum Category {
 
 impl Category {
     pub fn label(self) -> &'static str {
+        let s = i18n::t();
         match self {
-            Self::Mouse => "Mouse",
-            Self::Headset => "Headset",
-            Self::Headphones => "Fones de ouvido",
-            Self::Keyboard => "Teclado",
-            Self::Gamepad => "Controle",
-            Self::Other => "Periférico",
+            Self::Mouse => s.cat_mouse,
+            Self::Headset => s.cat_headset,
+            Self::Headphones => s.cat_headphones,
+            Self::Keyboard => s.cat_keyboard,
+            Self::Gamepad => s.cat_gamepad,
+            Self::Other => s.cat_other,
         }
     }
     pub fn glyph(self) -> Glyph {
@@ -87,13 +90,14 @@ pub enum Connection {
 
 impl Connection {
     pub fn label(self) -> &'static str {
+        let s = i18n::t();
         match self {
-            Self::UsbHid => "USB HID",
-            Self::UsbReceiver => "Receptor USB 2.4 GHz",
-            Self::UsbCable => "Cabo USB",
-            Self::Bluetooth => "Bluetooth",
-            Self::XInput => "XInput",
-            Self::Unknown => "Desconhecida",
+            Self::UsbHid => s.conn_usb_hid,
+            Self::UsbReceiver => s.conn_usb_receiver,
+            Self::UsbCable => s.conn_usb_cable,
+            Self::Bluetooth => s.conn_bluetooth,
+            Self::XInput => s.conn_xinput,
+            Self::Unknown => s.conn_unknown,
         }
     }
 }
@@ -110,31 +114,34 @@ pub enum ApproxLevel {
 
 impl ApproxLevel {
     pub fn label(self) -> &'static str {
+        let s = i18n::t();
         match self {
-            Self::Critical => "crítico",
-            Self::Low => "baixo",
-            Self::Medium => "médio",
-            Self::High => "alto",
-            Self::Full => "cheio",
+            Self::Critical => s.approx_critical,
+            Self::Low => s.approx_low,
+            Self::Medium => s.approx_medium,
+            Self::High => s.approx_high,
+            Self::Full => s.approx_full,
         }
     }
     pub fn title(self) -> &'static str {
+        let s = i18n::t();
         match self {
-            Self::Critical => "Crítico",
-            Self::Low => "Baixo",
-            Self::Medium => "Médio",
-            Self::High => "Alto",
-            Self::Full => "Cheio",
+            Self::Critical => s.approx_critical_title,
+            Self::Low => s.approx_low_title,
+            Self::Medium => s.approx_medium_title,
+            Self::High => s.approx_high_title,
+            Self::Full => s.approx_full_title,
         }
     }
     /// Short 2-letter tier tag for compact 16 px tray icons (never a fake percentage).
     pub fn compact_tag(self) -> &'static str {
+        let s = i18n::t();
         match self {
-            Self::Critical => "CR",
-            Self::Low => "BX",
-            Self::Medium => "MD",
-            Self::High => "AL",
-            Self::Full => "CH",
+            Self::Critical => s.tag_critical,
+            Self::Low => s.tag_low,
+            Self::Medium => s.tag_medium,
+            Self::High => s.tag_high,
+            Self::Full => s.tag_full,
         }
     }
     /// Visual fill for progress bars only; never displayed as a number.
@@ -240,21 +247,23 @@ impl Reading {
         }
     }
     pub fn short_label(self) -> String {
+        let s = i18n::t();
         match self.battery {
             Battery::Exact(percent) => format!("{percent}%"),
-            Battery::Approximate(level) => format!("{} (aprox.)", level.title()),
-            Battery::Unknown => "nível desconhecido".into(),
+            Battery::Approximate(level) => format!("{} {}", level.title(), s.approx_short_suffix),
+            Battery::Unknown => s.level_unknown.into(),
         }
     }
     pub fn describe(self) -> String {
+        let s = i18n::t();
         let mut text = match self.battery {
             Battery::Exact(percent) => format!("{percent}%"),
-            Battery::Approximate(level) => format!("nível aproximado: {}", level.label()),
-            Battery::Unknown => "nível desconhecido".into(),
+            Battery::Approximate(level) => format!("{}{}", s.approx_prefix, level.label()),
+            Battery::Unknown => s.level_unknown.into(),
         };
         match self.charge {
-            ChargeState::Charging => text.push_str(" — carregando"),
-            ChargeState::Full => text.push_str(" — carga completa"),
+            ChargeState::Charging => text.push_str(s.state_charging_suffix),
+            ChargeState::Full => text.push_str(s.state_full_suffix),
             _ => {}
         }
         text
@@ -291,6 +300,7 @@ mod tests {
 
     #[test]
     fn reading_semantics() {
+        i18n::set_language(i18n::Language::PtBr);
         let low = Reading {
             battery: Battery::Exact(10),
             charge: ChargeState::Discharging,

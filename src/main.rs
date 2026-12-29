@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod config;
 mod devices;
+mod i18n;
 mod icon;
 mod model;
 mod panel;
@@ -8,6 +9,7 @@ mod protocols;
 
 use config::{Config, Style};
 use devices::Detected;
+use i18n::Language;
 use model::{DeviceInfo, Reading};
 use std::{
     mem::{size_of, zeroed},
@@ -62,6 +64,9 @@ const IDM_INTERVAL_BASE: usize = 200;
 const IDM_STARTUP: usize = 301;
 const IDM_ALERTS: usize = 302;
 const IDM_HOVER_PANEL: usize = 303;
+const IDM_LANG_AUTO: usize = 350;
+const IDM_LANG_PT_BR: usize = 351;
+const IDM_LANG_EN: usize = 352;
 const IDM_REFRESH: usize = 401;
 const IDM_EXIT: usize = 402;
 const IDM_DEVICE_BASE: usize = 1000;
@@ -152,10 +157,11 @@ fn interval_ms(config: Config) -> u32 {
     config.interval_minutes * 60_000
 }
 fn status_text(present: bool, reading: Option<Reading>) -> String {
+    let s = i18n::t();
     if !present {
-        return "desconectado".into();
+        return s.status_disconnected.into();
     }
-    reading.map_or_else(|| "sem resposta".into(), Reading::describe)
+    reading.map_or_else(|| s.status_no_response.into(), Reading::describe)
 }
 
 fn fnv1a(value: &str) -> u32 {
@@ -374,10 +380,11 @@ unsafe fn sync_icons(hwnd: HWND, refresh: bool) {
         hide_panel(hwnd);
     }
     if shown == 0 {
+        let s = i18n::t();
         let tip = if present == 0 {
-            format!("{APP_NAME} — nenhum dispositivo compatível detectado")
+            format!("{APP_NAME} — {}", s.tip_no_devices)
         } else {
-            format!("{APP_NAME} — ícones de dispositivos ocultos")
+            format!("{APP_NAME} — {}", s.tip_hidden_devices)
         };
         if !APP_ICON_SHOWN.load(Ordering::Acquire) {
             if shell_icon(hwnd, APP_ICON_UID, NIM_ADD, app_icon_handle(), &tip, true) {
@@ -415,7 +422,7 @@ unsafe fn alert(hwnd: HWND, uid: u32, name: &str, reading: Reading) {
     data.uFlags = NIF_INFO;
     copy_w(
         &mut data.szInfoTitle,
-        &format!("{APP_NAME} — Bateria baixa"),
+        &format!("{APP_NAME} — {}", i18n::t().alert_title_suffix),
     );
     copy_w(&mut data.szInfo, &format!("{name}: {}", reading.describe()));
     data.dwInfoFlags = NIIF_WARNING;
@@ -463,6 +470,7 @@ unsafe fn add_item(menu: HMENU, id: usize, text: &str, flags: u32) {
     AppendMenuW(menu, flags, id, w(text).as_ptr());
 }
 unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
+    let s = i18n::t();
     let devices_menu = CreatePopupMenu();
     if devices_menu.is_null() {
         return;
@@ -472,7 +480,7 @@ unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
         add_item(
             devices_menu,
             0,
-            "Nenhum dispositivo compatível detectado",
+            s.menu_no_devices_detected,
             MF_STRING | MF_DISABLED,
         );
     }
@@ -487,7 +495,8 @@ unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
             submenu,
             0,
             &menu_text(&format!(
-                "Estado: {}",
+                "{}: {}",
+                s.menu_state_prefix,
                 status_text(device.present, device.reading)
             )),
             disabled,
@@ -502,8 +511,8 @@ unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
             submenu,
             0,
             &format!(
-                "Categoria: {} · Conexão: {}",
-                device.category, device.connection
+                "{}: {} · {}: {}",
+                s.menu_category_label, device.category, s.menu_connection_label, device.connection
             ),
             disabled,
         );
@@ -512,13 +521,13 @@ unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
         add_item(
             submenu,
             base + DEVICE_ACTION_VISIBLE,
-            "Mostrar ícone na área de notificação",
+            s.menu_show_tray_icon,
             MF_STRING | checked(pref.visible),
         );
         add_item(
             submenu,
             base + DEVICE_ACTION_ALERTS,
-            "Alertas de bateria baixa",
+            s.menu_low_battery_alerts,
             MF_STRING | checked(pref.alerts),
         );
         AppendMenuW(
@@ -532,11 +541,12 @@ unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
         menu,
         MF_POPUP,
         devices_menu as usize,
-        w("Dispositivos").as_ptr(),
+        w(s.menu_devices).as_ptr(),
     );
 }
 unsafe fn popup_menu(hwnd: HWND) {
     hide_panel(hwnd);
+    let s = i18n::t();
     let config = settings();
     let devices: Vec<MenuDevice> = lock(&DEVICES)
         .iter()
@@ -575,7 +585,7 @@ unsafe fn popup_menu(hwnd: HWND) {
         add_item(
             menu,
             0,
-            "Nenhum dispositivo compatível conectado",
+            s.menu_no_devices_connected,
             MF_STRING | MF_DISABLED,
         );
     }
@@ -586,37 +596,42 @@ unsafe fn popup_menu(hwnd: HWND) {
     add_item(
         styles,
         IDM_STYLE_ICON_PERCENT,
-        "Ícone + porcentagem",
+        s.menu_style_icon_percent,
         MF_STRING | checked(config.style == Style::IconPercent),
     );
     add_item(
         styles,
         IDM_STYLE_PERCENT,
-        "Somente porcentagem",
+        s.menu_style_percent,
         MF_STRING | checked(config.style == Style::Percent),
     );
     add_item(
         styles,
         IDM_STYLE_GAUGE,
-        "Ícone com indicador de carga",
+        s.menu_style_gauge,
         MF_STRING | checked(config.style == Style::Gauge),
     );
     AppendMenuW(
         menu,
         MF_POPUP,
         styles as usize,
-        w("Estilo de exibição").as_ptr(),
+        w(s.menu_display_style).as_ptr(),
     );
 
     let intervals = CreatePopupMenu();
     for minutes in [1u32, 5, 10, 15, 30] {
         let label = if minutes == 1 {
-            "1 minuto".into()
+            s.menu_1_minute.into()
         } else {
             format!(
-                "{} minutos{}",
+                "{} {}{}",
                 minutes,
-                if minutes == 5 { " (padrão)" } else { "" }
+                s.menu_minutes_word,
+                if minutes == 5 {
+                    s.menu_default_suffix
+                } else {
+                    ""
+                }
             )
         };
         add_item(
@@ -630,29 +645,56 @@ unsafe fn popup_menu(hwnd: HWND) {
         menu,
         MF_POPUP,
         intervals as usize,
-        w("Intervalo de atualização").as_ptr(),
+        w(s.menu_update_interval).as_ptr(),
     );
+
+    let languages = CreatePopupMenu();
+    add_item(
+        languages,
+        IDM_LANG_AUTO,
+        s.menu_lang_auto,
+        MF_STRING | checked(config.language == Language::Auto),
+    );
+    add_item(
+        languages,
+        IDM_LANG_PT_BR,
+        "Português (Brasil)",
+        MF_STRING | checked(config.language == Language::PtBr),
+    );
+    add_item(
+        languages,
+        IDM_LANG_EN,
+        "English",
+        MF_STRING | checked(config.language == Language::En),
+    );
+    AppendMenuW(
+        menu,
+        MF_POPUP,
+        languages as usize,
+        w(s.menu_language).as_ptr(),
+    );
+
     add_item(
         menu,
         IDM_STARTUP,
-        "Iniciar com o Windows",
+        s.menu_start_with_windows,
         MF_STRING | checked(config.start_with_windows),
     );
     add_item(
         menu,
         IDM_ALERTS,
-        "Alertas de bateria baixa",
+        s.menu_low_battery_alerts,
         MF_STRING | checked(config.alerts),
     );
     add_item(
         menu,
         IDM_HOVER_PANEL,
-        "Exibir painel de bateria ao passar o mouse",
+        s.menu_hover_panel,
         MF_STRING | checked(config.hover_panel),
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    add_item(menu, IDM_REFRESH, "Atualizar agora", MF_STRING);
-    add_item(menu, IDM_EXIT, "Sair", MF_STRING);
+    add_item(menu, IDM_REFRESH, s.menu_refresh_now, MF_STRING);
+    add_item(menu, IDM_EXIT, s.menu_exit, MF_STRING);
 
     let mut point: POINT = zeroed();
     GetCursorPos(&mut point);
@@ -710,6 +752,21 @@ unsafe fn handle_command(hwnd: HWND, command: usize, device_ids: &[String]) {
             if !config.hover_panel {
                 hide_panel(hwnd);
             }
+        }
+        IDM_LANG_AUTO => {
+            config.language = Language::Auto;
+            i18n::set_language(config.language);
+            icons_changed = true;
+        }
+        IDM_LANG_PT_BR => {
+            config.language = Language::PtBr;
+            i18n::set_language(config.language);
+            icons_changed = true;
+        }
+        IDM_LANG_EN => {
+            config.language = Language::En;
+            i18n::set_language(config.language);
+            icons_changed = true;
         }
         IDM_REFRESH => {
             poll(hwnd);
@@ -925,6 +982,7 @@ fn main() {
         }
         close_legacy_instance();
         let (config, prefs) = Config::load();
+        i18n::set_language(config.language);
         *lock(&SETTINGS) = Some(config);
         *lock(&PREFS) = prefs;
         let taskbar_msg = w("TaskbarCreated");

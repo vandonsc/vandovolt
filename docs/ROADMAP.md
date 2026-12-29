@@ -21,7 +21,7 @@ Legenda de status:
 | 05 | Compatibilidade com outros periféricos | **Concluída** |
 | 06 | Auditoria e hardening de segurança | **Concluída** |
 | 07 | Desempenho e confiabilidade | **Concluída** |
-| 08 | Preparação para publicação no GitHub | **Pendente** |
+| 08 | Preparação para publicação no GitHub | **Concluída** |
 | 09 | Auditoria final independente | **Pendente** |
 
 ---
@@ -130,11 +130,16 @@ Legenda de status:
 ---
 
 ### ETAPA 08 — Preparação para publicação no GitHub
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Revisar compatibilidade de licenças antes de consolidar `LICENSE` (MIT) e `THIRD_PARTY_NOTICES.md`.
-  - Implementar internacionalização enxuta (`pt-BR` e `en`) sem duplicar lógica de UI.
-  - Criar/revisar `README.md` (EN), `README.pt-BR.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, `.gitignore`, guia de novos protocolos, matriz de compatibilidade, templates de Issues/PRs, workflows de GitHub Actions, Dependabot e empacotamento portátil com checksums SHA-256 (sem publicar release automaticamente).
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Internacionalização enxuta (`src/i18n.rs`) suportando **Português (Brasil)** e **Inglês** com detecção automática (`GetUserDefaultUILanguage`), persistência em `config.ini` (`language=auto|pt-BR|en`) e seletor no menu da bandeja, sem duplicar lógica de UI.
+  - Verificação legal de compatibilidade de todos os 11 pacotes em `Cargo.lock` (MIT / Apache-2.0 / BSD-3-Clause) e criação de `LICENSE` (MIT) e `THIRD_PARTY_NOTICES.md`.
+  - Documentação pública completa: `README.md` (EN), `README.pt-BR.md` (PT-BR), `CONTRIBUTING.md`, `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, `docs/ADDING_PROTOCOLS.md`, atualização de `.gitignore` e revisão de `SECURITY.md`.
+  - Infraestrutura GitHub: `.github/workflows/ci.yml` (compilação, lints, testes e artefato portátil ZIP + `SHA256SUMS.txt` sem publicação automática de release), `.github/workflows/security.yml` (`cargo-audit` + `cargo-deny`), `.github/dependabot.yml`, `deny.toml` e templates de Issues/PR.
+  - Empacotamento portátil (`scripts/package_portable.ps1`) validado localmente gerando `VandoVolt-0.1.0-win64-portable.zip` + `SHA256SUMS.txt` (usuário final não precisa instalar Rust ou Build Tools).
+- **Observações / Pendências registradas para acompanhamento:**
+  - Nenhuma release ou `git push` foi publicado automaticamente.
+  - Workflows de CI/Security serão exercitados no GitHub quando o proprietário autorizar o push.
 
 ---
 

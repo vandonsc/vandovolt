@@ -1,70 +1,74 @@
-# VandoVolt 0.1.0
+# VandoVolt
 
 *A lightweight, secure and open-source wireless peripheral battery monitor for Windows, built with Rust.*
 
-**VandoVolt** é um monitor de bateria para periféricos sem fio leve, seguro e de código aberto para Windows 11 (`x86_64`), desenvolvido em Rust com APIs nativas Win32/GDI/GDI+ e `hidapi`. A arquitetura é dinâmica: cada dispositivo compatível detectado recebe seu próprio ícone na área de notificação. Suporta **HyperX Cloud III Wireless** e **NZXT Lift Elite Wireless** (validados em hardware real), **Bluetooth Battery Service** nativo do Windows, **Logitech HID++ 2.0**, **XInput**, **Sony DualSense / DualShock 4** e **Nintendo Switch Pro / Joy-Con** — consulte a matriz honesta de compatibilidade em [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+[Português (Brasil)](README.pt-BR.md) · [Compatibility Matrix](docs/COMPATIBILITY.md) · [Security Policy](SECURITY.md) · [Performance](docs/PERFORMANCE.md)
 
-## Compilação e instalação
+---
 
-1. Instale o Rust com o toolchain MSVC (`x86_64-pc-windows-msvc`), o Visual Studio Build Tools (C++) e o Windows SDK.
-2. Execute `compilar.cmd` (usa `--locked` para garantir reprodutibilidade com `Cargo.lock`).
-3. Feche NGENUITY, NZXT CAM e outros softwares que disputem acesso aos mesmos dispositivos HID.
-4. Execute `target\x86_64-pc-windows-msvc\release\VandoVolt.exe` diretamente ou utilize `instalar.cmd` para instalar em `%LOCALAPPDATA%\VandoVolt\VandoVolt.exe` e configurar a inicialização automática com o Windows.
+## Overview
 
-`instalar.cmd` encerra graciosamente instâncias anteriores em execução (incluindo versões legadas do *Peripheral Battery*) antes de atualizar o executável. `desinstalar.cmd` encerra o aplicativo, remove o executável instalado e limpa as entradas de inicialização automática, preservando as preferências locais em `%LOCALAPPDATA%\VandoVolt\config.ini`.
+**VandoVolt** runs quietly in the Windows 11 notification area (System Tray), displaying real-time battery status for wireless mice, headsets, keyboards, gamepads, and Bluetooth peripherals using **native Win32, GDI, GDI+, and DWM APIs** — with no Electron, no WebView2, no background Windows services, and zero telemetry.
 
-## Uso
+### Key Highlights
 
-- Cada periférico compatível conectado ganha seu próprio ícone e tooltip (`VandoVolt — <Dispositivo>: <Estado>`). O ícone aparece ao conectar e some ao desconectar; quando nenhum ícone de dispositivo está visível, o ícone da marca VandoVolt mantém o menu acessível.
-- O submenu **Dispositivos** mostra estado, fabricante, modelo, categoria e conexão de cada dispositivo, com opções individuais para mostrar o ícone e ativar alertas.
-- Clique com o botão esquerdo em qualquer ícone para atualizar imediatamente.
-- Clique com o botão direito para abrir o menu de configurações do **VandoVolt**.
-- Estilos disponíveis: **Ícone + porcentagem**, **Somente porcentagem** e **Ícone com indicador de carga**.
-- Os ícones são renderizados em resolução 4× e reduzidos com transparência alpha para suavizar curvas, texto e contornos.
-- A geometria visual segue proporções inspiradas em ícones Fluent/Lucide, com traços de aproximadamente 2 px no tamanho final e ocupação de até 94% da área útil.
-- O estilo “Ícone + porcentagem” combina a silhueta do periférico com um badge escuro compacto de alto contraste no canto inferior direito exibindo o valor numérico.
-- No estilo de indicador proporcional, a carga é preenchida dentro do mouse ou das conchas do headset, mantendo contorno neutro independente (off-white quando conectado e cinza quando indisponível) e área interna recuada.
-- Intervalos disponíveis: 1, 5, 10, 15 ou 30 minutos (padrão: **5 minutos**).
-- Por padrão, manter o ponteiro sobre um ícone abre após ~500 ms um painel flutuante compacto com dispositivo, estado de conexão, carga, barra de progresso e tempo desde a última atualização. A opção pode ser desativada pelo menu.
-- O painel segue a direção “Fluent Native”, acompanha `AppsUseLightTheme` e usa superfície neutra para o periférico, status com indicador visual e texto, porcentagem em destaque e progresso arredondado.
-- Escala tipográfica do painel: dispositivo em 15,5 px bold, status em 12,5 px, bateria em 32 px bold e última atualização em 12 px.
-- As preferências são gravadas de forma atômica em `%LOCALAPPDATA%\VandoVolt\config.ini`.
-- Branco indica estado normal, vermelho indica 10% ou menos, verde indica carregamento e cinza indica dispositivo indisponível.
-- Os alertas de bateria baixa (`VandoVolt — Bateria baixa`) são emitidos uma vez por ciclo, até o nível subir acima de 10% ou o dispositivo entrar em carregamento.
+- **Ultra-lightweight:** ~`2.82 MB` private memory, `0%` idle CPU, `7` GDI objects, `371 KB` standalone executable (see [real measurements](docs/PERFORMANCE.md)).
+- **100% Offline & Private:** Zero network connections, zero analytics, zero ads, no automatic remote updates.
+- **Security by Design:** Embedded `asInvoker` manifest (no UAC admin required), `LOAD_LIBRARY_SEARCH_SYSTEM32` DLL protection, bounded atomic config I/O, and zero unverified proprietary commands (see [Threat Model](docs/THREAT_MODEL.md) & [Security Audit](docs/SECURITY_AUDIT.md)).
+- **Windows 11 Fluent Native Design:** Automatic light/dark theme (`AppsUseLightTheme`), Per-Monitor DPI Awareness V2, 4× supersampled antialiased tray icons in 3 styles (*Icon + percentage*, *Percentage only*, *Integrated charge gauge*), and an on-demand hover panel.
+- **Bilingual UI:** Automatic Windows language detection with built-in **English** and **Portuguese (Brazil)** support via the tray menu.
 
-O aplicativo mantém apenas uma janela Win32 invisível para receber mensagens (`VandoVoltMessageWindow`) e previne múltiplas instâncias via mutex `Local\VandoVolt`. Os ícones são recriados após a mensagem `TaskbarCreated`, enviada quando o Explorer restaura a barra de tarefas.
+---
 
-## Desempenho e limitações
+## Compatibility Summary
 
-- Não há polling de interface, animação contínua, navegador, rede, serviço de sistema ou injeção no Explorer.
-- A consulta HID ocorre em uma thread curta no intervalo configurado; os ícones só são regenerados quando estado, estilo, DPI ou configurações visuais mudam.
-- O painel usa uma janela Win32 temporária sem ativação (`VandoVoltHoverPanel`), fora do `Alt+Tab`, posicionada a partir de `Shell_NotifyIconGetRect`. Nenhuma consulta HID é realizada ao exibi-lo.
-- A apresentação do painel é renderizada com GDI+ em modo antialias, incluindo curvas, superfícies, progresso e tipografia `Segoe UI Variable Text` / `Segoe UI`.
-- Os símbolos ampliados do painel são vetores GDI+ próprios e não reutilizam o `HICON` compacto.
-- A visibilidade e a ordem dos ícones são controladas pelo próprio Windows.
-- Caso o Windows não forneça a posição do ícone, o aplicativo ativa automaticamente o tooltip nativo como fallback.
-- Aparência, DPI por monitor e consumo de recursos devem ser confirmados visualmente no sistema de destino; a compilação automatizada não substitui essa validação.
+VandoVolt only claims support for actually implemented protocols and never invents exact percentages when hardware only reports coarse tiers:
 
-## Prévias de design
+- **Tested on real hardware:** HyperX Cloud III Wireless, NZXT Lift Elite Wireless.
+- **Implemented (awaiting community/real-hardware validation):**
+  - **Bluetooth Battery Service** (native Windows `DEVPKEY_Bluetooth_Battery` — Logitech, Keychron, JBL, Microsoft, Razer/Corsair/SteelSeries/ASUS/Glorious/Redragon in Bluetooth mode, etc.)
+  - **Logitech HID++ 2.0** (`0x1004` Unified Battery & `0x1000` Battery Status)
+  - **XInput Wireless Controllers** (Xbox, 8BitDo, GameSir, Flydigi, EasySMX, Logitech F710 in XInput mode — read-only, zero game interference)
+  - **Sony DualSense / DualSense Edge & DualShock 4** (passive read-only HID)
+  - **Nintendo Switch Pro Controller & Joy-Con L/R** (passive read-only HID)
 
-As prévias em escala 2× ficam em `design/previews/`, cobrindo temas claro e escuro, headset e mouse, bateria baixa, estado normal e carregamento (`design/generate_previews.ps1`). As matrizes `tray-mouse-states.png` e `tray-headset-states.png` mostram o indicador integrado em diferentes níveis e estados (`design/generate_tray_state_previews.ps1`).
+See the full honest breakdown (**Tested**, **Implemented**, **Partial**, **Not Supported**) in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
-## Protocolos
+---
 
-Os protocolos ficam em `src/protocols/`, com um módulo por família de dispositivos, e são selecionados por filtro estrito `(VID, PID, UsagePage, Usage)`. Eles usam apenas consultas de telemetria e não alteram firmware nem configurações dos periféricos. A arquitetura, o fluxo de detecção e o guia para novos protocolos estão em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). A compatibilidade é anunciada somente para protocolos efetivamente implementados.
+## Installation (End Users — No Rust Required)
 
-## Migração de versões anteriores (Peripheral Battery -> VandoVolt)
+End users do **not** need Rust or Visual Studio Build Tools:
 
-- **Encerramento automático do legado:** Ao iniciar, `VandoVolt.exe` verifica se existe uma instância ativa do antigo *Peripheral Battery* (`PeripheralBatteryMessageWindow`) e solicita seu encerramento limpo (`WM_CLOSE`), removendo os ícones antigos da bandeja e evitando concorrência HID.
-- **Configurações (`config.ini`):** Na primeira execução (ou via `instalar.cmd`), se `%LOCALAPPDATA%\VandoVolt\config.ini` ainda não existir, `%LOCALAPPDATA%\PeripheralBattery\config.ini` é validado (limite de 64 KB e UTF-8 válido), copiado com verificação byte a byte e promovido atomicamente para `%LOCALAPPDATA%\VandoVolt\config.ini`. O arquivo antigo é preservado intacto e uma configuração existente do VandoVolt nunca é sobrescrita.
-- **Inicialização com o Windows (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`):** A entrada legada `PeripheralBattery` só é removida após a confirmação de que a entrada `VandoVolt` está gravada com sucesso (ou imediatamente removida caso `VandoVolt` já esteja registrada), impedindo inicializações duplicadas.
+1. Download the portable package `VandoVolt-<version>-win64-portable.zip` (when published) and verify its SHA-256 checksum against `SHA256SUMS.txt`.
+2. Extract `VandoVolt.exe` to any folder and run it directly — or run `instalar.cmd` to install into `%LOCALAPPDATA%\VandoVolt` and enable Windows startup.
+3. Right-click any tray icon to configure display style, polling interval (default: 5 minutes), language, per-device visibility/alerts, hover panel, and Windows startup.
 
-Código-fonte e acompanhamento do projeto: [github.com/vandonsc/vandovolt](https://github.com/vandonsc/vandovolt) (branch de desenvolvimento: `development`).
+## Building from Source (Developers)
 
-## Identidade visual
+Requires Rust (`x86_64-pc-windows-msvc`), Visual Studio C++ Build Tools, and Windows SDK:
 
-A identidade visual do **VandoVolt** fica em `assets/branding/`:
-- `vandovolt-mark.png`: marca principal minimalista combinando a letra **V** geométrica com um raio de energia em fundo transparente (32-bpp ARGB).
-- `vandovolt.ico`: ícone multirresolução (16, 24, 32, 48, 64, 128 e 256 px) incorporado juntamente aos metadados `VERSIONINFO` do `VandoVolt.exe` durante a compilação via `build.rs`.
+```powershell
+cargo test --locked
+cargo build --release --locked
+# Optional: create portable ZIP + SHA256SUMS.txt in dist/
+powershell -ExecutionPolicy Bypass -File scripts\package_portable.ps1
+```
 
-Os ícones funcionais de periféricos no System Tray e o painel flutuante mantêm integralmente seu design validado.
+Or simply run `compilar.cmd` followed by `instalar.cmd`.
+
+---
+
+## Documentation
+
+- [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) — Official peripheral compatibility matrix
+- [`docs/CONTROLLERS.md`](docs/CONTROLLERS.md) — Wireless controller APIs & protocols
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Modular architecture & data flow
+- [`docs/ADDING_PROTOCOLS.md`](docs/ADDING_PROTOCOLS.md) — How to add a new protocol safely
+- [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) — Measured resource usage & reliability tests
+- [`SECURITY.md`](SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md)
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CHANGELOG.md`](CHANGELOG.md) · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+
+## License
+
+Licensed under the [MIT License](LICENSE).

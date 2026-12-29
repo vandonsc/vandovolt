@@ -1,4 +1,7 @@
-use crate::model::{Battery, ChargeState, Glyph, Reading, TrayLevel};
+use crate::{
+    i18n,
+    model::{Battery, ChargeState, Glyph, Reading, TrayLevel},
+};
 use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
@@ -40,24 +43,25 @@ impl View {
 }
 
 fn panel_status(data: &View) -> &'static str {
+    let s = i18n::t();
     if !data.present {
-        return "Desconectado";
+        return s.panel_disconnected;
     }
     let approx = matches!(
         data.reading.map(|r| r.battery),
         Some(Battery::Approximate(_))
     );
     match data.reading {
-        None => "Sem resposta do dispositivo",
-        Some(r) if r.is_charging() && approx => "Conectado · carregando (aprox.)",
-        Some(r) if r.is_charging() => "Conectado · carregando",
-        Some(r) if r.is_low() && approx => "Conectado · bateria baixa (aprox.)",
-        Some(r) if r.is_low() => "Conectado · bateria baixa",
-        Some(r) if r.charge == ChargeState::Full => "Conectado · carga completa",
-        Some(r) if r.charge == ChargeState::Unknown && approx => "Conectado · nível aproximado",
-        Some(r) if r.charge == ChargeState::Unknown => "Conectado",
-        Some(_) if approx => "Conectado · nível aproximado",
-        Some(_) => "Conectado · descarregando",
+        None => s.panel_no_response,
+        Some(r) if r.is_charging() && approx => s.panel_charging_approx,
+        Some(r) if r.is_charging() => s.panel_charging,
+        Some(r) if r.is_low() && approx => s.panel_low_approx,
+        Some(r) if r.is_low() => s.panel_low,
+        Some(r) if r.charge == ChargeState::Full => s.panel_full,
+        Some(r) if r.charge == ChargeState::Unknown && approx => s.panel_approx,
+        Some(r) if r.charge == ChargeState::Unknown => s.panel_connected,
+        Some(_) if approx => s.panel_approx,
+        Some(_) => s.panel_discharging,
     }
 }
 
@@ -83,29 +87,36 @@ fn accent_level(data: &View) -> Option<TrayLevel> {
 }
 
 fn ago(time: Instant) -> String {
+    let s = i18n::t();
     let seconds = time.elapsed().as_secs();
     if seconds < 60 {
-        "agora".into()
+        s.ago_now.into()
     } else if seconds < 3600 {
-        format!("há {} min", seconds / 60)
+        format!("{}{}{}", s.ago_min_prefix, seconds / 60, s.ago_min_suffix)
     } else {
-        format!("há {} h", seconds / 3600)
+        format!("{}{}{}", s.ago_hr_prefix, seconds / 3600, s.ago_hr_suffix)
     }
 }
 
 fn freshness(data: &View) -> String {
+    let s = i18n::t();
     if data.current().is_some() {
         if let Some(time) = data.read_at {
-            return format!("Atualizado {}", ago(time));
+            return format!("{}{}", s.updated_prefix, ago(time));
         }
     }
     if let Some((reading, time)) = data.last_valid {
-        return format!("Última leitura: {} · {}", reading.short_label(), ago(time));
+        return format!(
+            "{}{} · {}",
+            s.last_reading_prefix,
+            reading.short_label(),
+            ago(time)
+        );
     }
     if data.read_at.is_none() {
-        "Ainda não atualizado".into()
+        s.not_updated_yet.into()
     } else {
-        "Nenhuma leitura válida recebida".into()
+        s.no_valid_reading.into()
     }
 }
 
