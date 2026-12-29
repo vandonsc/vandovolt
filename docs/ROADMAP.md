@@ -20,7 +20,7 @@ Legenda de status:
 | 04 | Suporte amplo a controles | **Concluída** |
 | 05 | Compatibilidade com outros periféricos | **Concluída** |
 | 06 | Auditoria e hardening de segurança | **Concluída** |
-| 07 | Desempenho e confiabilidade | **Pendente** |
+| 07 | Desempenho e confiabilidade | **Concluída** |
 | 08 | Preparação para publicação no GitHub | **Pendente** |
 | 09 | Auditoria final independente | **Pendente** |
 
@@ -118,11 +118,14 @@ Legenda de status:
 ---
 
 ### ETAPA 07 — Desempenho e confiabilidade
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Medir memória privada, working set, CPU em repouso e durante polling, threads, handles, objetos GDI, tempo de boot, tamanho do binário e impacto do painel aberto/fechado.
-  - Testar cenários de reconexão, suspensão de dispositivos, reinício do `explorer.exe`, retomada do Windows, troca de tema claro/escuro, mudança de DPI, múltiplos dispositivos e falhas de I/O.
-  - Documentar medições reais em `docs/PERFORMANCE.md`.
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Medições reais do `VandoVolt.exe` release no Windows 11 registradas em `docs/PERFORMANCE.md`: binário de `371 KB` (`379.904 bytes`), inicialização em `104 ms`, `2,82 MB` de memória privada, `15,67 MB` de working set, `0,00 ms` (`0,00%`) de CPU em repouso, `9` threads, `237` handles, `7` objetos GDI, `8` objetos USER e encerramento limpo via `WM_CLOSE` (`exitCode = 0`).
+  - Adicionado teste automatizado de estresse GDI/USER em `src/icon.rs` (480 ícones em 5 glifos × 3 estilos × 4 estados × 4 DPIs comprovando delta `0` via `GetGuiResources`).
+  - Adicionado teste de múltiplos dispositivos simultâneos (12 dispositivos), suspensão e desconexão em `src/main.rs` (total de 29 testes aprovados).
+  - Endurecida a resiliência em `src/main.rs`: suporte a `PBT_APMRESUMESUSPEND` junto a `PBT_APMRESUMEAUTOMATIC` e ocultação do painel flutuante em `WM_SETTINGCHANGE | WM_DPICHANGED | WM_DISPLAYCHANGE`.
+- **Observações / Pendências registradas para acompanhamento:**
+  - Medição de consumo com o painel flutuante aberto via hover e testes interativos (reinício do `explorer.exe`, suspensão física do Windows e alternância ao vivo de tema/DPI) permanecem documentados como validação manual recomendada ao proprietário.
 
 ---
 

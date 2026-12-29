@@ -506,3 +506,77 @@ unsafe fn draw_integrated_gauge(
     SelectObject(dc, previous_pen);
     DeleteObject(outline_pen as _);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ApproxLevel;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetGuiResources(hprocess: HANDLE, uiflags: u32) -> u32;
+    }
+
+    #[test]
+    fn creates_and_destroys_icons_across_all_glyphs_styles_and_dpis_without_gdi_leaks() {
+        let glyphs = [
+            Glyph::Headset,
+            Glyph::Mouse,
+            Glyph::Keyboard,
+            Glyph::Gamepad,
+            Glyph::Generic,
+        ];
+        let styles = [Style::IconPercent, Style::Percent, Style::Gauge];
+        let levels = [
+            None,
+            Some(TrayLevel::Exact {
+                percent: 8,
+                charging: false,
+            }),
+            Some(TrayLevel::Exact {
+                percent: 75,
+                charging: true,
+            }),
+            Some(TrayLevel::Approximate {
+                level: ApproxLevel::Medium,
+                charging: false,
+            }),
+        ];
+        let sizes = [16, 24, 32, 48];
+
+        let run_pass = || {
+            let mut created = 0usize;
+            for &size in &sizes {
+                for &glyph in &glyphs {
+                    for &style in &styles {
+                        for &level in &levels {
+                            unsafe {
+                                let hicon = create_sized(glyph, level, style, size);
+                                assert!(
+                                    !hicon.is_null(),
+                                    "failed icon for {glyph:?}/{style:?}/{size}"
+                                );
+                                assert_ne!(DestroyIcon(hicon), 0);
+                                created += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(created, 240);
+        };
+
+        // Pass 1 warms up all GDI internal font/clip/stock caches across every style & size.
+        run_pass();
+        let gdi_before = unsafe { GetGuiResources(GetCurrentProcess(), 0) };
+        let user_before = unsafe { GetGuiResources(GetCurrentProcess(), 1) };
+
+        // Pass 2 renders another 240 icons and must leave exact zero net GDI/USER growth.
+        run_pass();
+        let gdi_after = unsafe { GetGuiResources(GetCurrentProcess(), 0) };
+        let user_after = unsafe { GetGuiResources(GetCurrentProcess(), 1) };
+        assert_eq!(gdi_after, gdi_before, "GDI object leak detected");
+        assert_eq!(user_after, user_before, "USER object leak detected");
+    }
+}

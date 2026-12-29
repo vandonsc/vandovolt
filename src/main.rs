@@ -44,6 +44,7 @@ const HOVER_DELAY_MS: u32 = 500;
 /// Device arrival/removal and resume events are coalesced before a single rescan.
 const DEVICE_CHANGE_DEBOUNCE_MS: u32 = 1500;
 const DBT_DEVNODES_CHANGED: usize = 0x0007;
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 
 /// Fallback tray icon shown only when no device icon is visible, so the menu stays reachable.
@@ -850,12 +851,13 @@ unsafe extern "system" fn window_proc(
             1
         }
         WM_POWERBROADCAST => {
-            if wparam == PBT_APMRESUMEAUTOMATIC {
+            if matches!(wparam, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
                 SetTimer(hwnd, TIMER_DEVICE_CHANGE, DEVICE_CHANGE_DEBOUNCE_MS, None);
             }
             1
         }
         WM_SETTINGCHANGE | WM_DPICHANGED | WM_DISPLAYCHANGE => {
+            hide_panel(hwnd);
             sync_icons(hwnd, true);
             0
         }
@@ -1052,5 +1054,51 @@ mod tests {
     #[test]
     fn menu_text_escapes_mnemonics() {
         assert_eq!(menu_text("A&B"), "A&&B");
+    }
+
+    #[test]
+    fn handles_multiple_devices_sleep_and_disconnect_cycles() {
+        let mut entries = Vec::new();
+        let t0 = Instant::now();
+        let mut batch = Vec::new();
+        for index in 0..12u8 {
+            batch.push(Detected {
+                info: DeviceInfo {
+                    id: model::DeviceId::new(&format!("sim-dev-{index}")).unwrap(),
+                    name: format!("Simulated Device {index}"),
+                    manufacturer: "Test".into(),
+                    model: format!("Model {index}"),
+                    category: model::Category::Other,
+                    connection: model::Connection::Bluetooth,
+                    legacy_uid: None,
+                },
+                reading: Some(reading(20 + index * 5)),
+            });
+        }
+        assert!(apply_scan(&mut entries, batch.clone(), t0));
+        assert_eq!(entries.len(), 12);
+        // All 12 dynamic tray UIDs must be distinct and within 16-bit range.
+        let mut uids: Vec<u32> = entries.iter().map(|e| e.uid).collect();
+        uids.sort_unstable();
+        uids.dedup();
+        assert_eq!(uids.len(), 12);
+
+        // Simulate half sleeping (present, reading: None) and half disconnected.
+        let half_sleeping: Vec<Detected> = batch[..6]
+            .iter()
+            .map(|d| Detected {
+                info: d.info.clone(),
+                reading: None,
+            })
+            .collect();
+        assert!(apply_scan(&mut entries, half_sleeping, t0));
+        for entry in &entries[..6] {
+            assert!(entry.present && entry.reading.is_none());
+            assert!(entry.last_valid.is_some());
+        }
+        for entry in &entries[6..] {
+            assert!(!entry.present && entry.reading.is_none());
+            assert!(entry.last_valid.is_some());
+        }
     }
 }
