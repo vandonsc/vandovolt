@@ -1,134 +1,92 @@
-use hidapi::{HidApi, HidDevice};
-use std::time::{Duration, Instant};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Level {
-    pub percent: u8,
-    pub charging: bool,
+//! Device discovery and battery polling. Protocol specifics live in `crate::protocols`.
+
+use crate::{
+    model::{DeviceInfo, Reading},
+    protocols,
+};
+use hidapi::HidApi;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// One supported device found during a scan, with the best reading among its interfaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detected {
+    pub info: DeviceInfo,
+    pub reading: Option<Reading>,
 }
-fn drain(d: &HidDevice) {
-    let mut b = [0; 256];
-    for _ in 0..8 {
-        if !matches!(d.read_timeout(&mut b,0),Ok(n) if n>0) {
-            break;
-        }
-    }
-}
-fn receive<T>(d: &HidDevice, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
-    let end = Instant::now() + Duration::from_millis(1500);
-    let mut b = [0; 256];
-    while Instant::now() < end {
-        let n = d.read_timeout(&mut b, 100).ok()?;
-        if let Some(v) = parse(&b[..n]) {
-            return Some(v);
-        }
-    }
-    None
-}
-fn parse_mouse(b: &[u8]) -> Option<Level> {
-    if b.len() < 27 || b[..3] != [0x4e, 2, 0x97] {
-        return None;
-    }
-    let p = u16::from_le_bytes([b[17], b[18]]);
-    if p > 100 {
-        return None;
-    }
-    Some(Level {
-        percent: p as u8,
-        charging: b[22] & 1 != 0,
-    })
-}
-fn mouse(d: &HidDevice) -> Option<Level> {
-    drain(d);
-    let mut q = [0; 64];
-    q[..5].copy_from_slice(&[0x4e, 2, 0x81, 0, 0xb0]);
-    d.write(&q).ok()?;
-    receive(d, parse_mouse)
-}
-fn hyper_query<T>(d: &HidDevice, cmd: u8, parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
-    drain(d);
-    let mut q = [0; 62];
-    q[0] = 0x66;
-    q[1] = cmd;
-    if d.write(&q).is_err() {
-        d.send_feature_report(&q).ok()?;
-    }
-    receive(d, parse)
-}
-fn parse_headset(b: &[u8]) -> Option<u8> {
-    if b.len() < 5
-        || b[0] != 0x66
-        || !matches!(b[1], 0x89 | 0x0d)
-        || (b[2] == 0 && b[3] == 0)
-        || b[4] > 100
-    {
-        None
-    } else {
-        Some(b[4])
-    }
-}
-fn headset(d: &HidDevice) -> Option<Level> {
-    let percent = hyper_query(d, 0x89, parse_headset)?;
-    let charging = hyper_query(d, 0x8a, |b| {
-        if b.len() >= 3 && b[0] == 0x66 && matches!(b[1], 0x8a | 0x0c) && b[2] <= 2 {
-            Some(b[2] == 1)
-        } else {
-            None
-        }
-    })
-    .unwrap_or(false);
-    Some(Level { percent, charging })
-}
-pub fn read() -> [Option<Level>; 2] {
-    let mut result: [Option<Level>; 2] = [None, None];
-    let Ok(api) = HidApi::new() else {
-        return result;
-    };
+
+/// Lists supported devices without opening them or sending any report.
+/// Returns `None` when HID enumeration itself fails (state must then be kept).
+pub fn detect() -> Option<Vec<DeviceInfo>> {
+    let api = HidApi::new().ok()?;
+    let mut found: Vec<DeviceInfo> = Vec::new();
     for info in api.device_list() {
-        let slot = match (
+        let Some(descriptor) = protocols::find(
             info.vendor_id(),
             info.product_id(),
             info.usage_page(),
             info.usage(),
-        ) {
-            (0x03f0, 0x05b7 | 0x0c9d, 0xff13, 1) => 0,
-            (0x1e71, 0x2101 | 0x2129, 0xffca, 1) => 1,
-            _ => continue,
-        };
-        let Ok(d) = info.open_device(&api) else {
+        ) else {
             continue;
         };
-        let value = if slot == 0 { headset(&d) } else { mouse(&d) };
-        if let Some(v) = value {
-            if result[slot].is_none() || v.charging {
-                result[slot] = Some(v);
+        if found
+            .iter()
+            .any(|device| device.id.as_str() == descriptor.id)
+        {
+            continue;
+        }
+        if let Some(device) = descriptor.info() {
+            found.push(device);
+        }
+    }
+    Some(found)
+}
+
+/// Enumerates supported interfaces and queries each one.
+///
+/// Interfaces sharing a stable device id are deduplicated: the first valid
+/// reading wins and is only replaced by a reading that reports charging
+/// (same rule as the original two-slot implementation).
+pub fn scan() -> Option<Vec<Detected>> {
+    let api = HidApi::new().ok()?;
+    let mut found: Vec<Detected> = Vec::new();
+    for info in api.device_list() {
+        let Some(descriptor) = protocols::find(
+            info.vendor_id(),
+            info.product_id(),
+            info.usage_page(),
+            info.usage(),
+        ) else {
+            continue;
+        };
+        let index = match found
+            .iter()
+            .position(|device| device.info.id.as_str() == descriptor.id)
+        {
+            Some(index) => index,
+            None => {
+                let Some(device) = descriptor.info() else {
+                    continue;
+                };
+                found.push(Detected {
+                    info: device,
+                    reading: None,
+                });
+                found.len() - 1
+            }
+        };
+        let Ok(handle) = info.open_device(&api) else {
+            continue;
+        };
+        // A misbehaving protocol must never take down the tray or other devices.
+        let value = catch_unwind(AssertUnwindSafe(|| (descriptor.read)(&handle)))
+            .ok()
+            .flatten();
+        if let Some(value) = value {
+            let slot = &mut found[index].reading;
+            if slot.is_none() || value.is_charging() {
+                *slot = Some(value);
             }
         }
     }
-    result
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn mouse_frames() {
-        let mut b = [0; 64];
-        b[..3].copy_from_slice(&[0x4e, 2, 0x97]);
-        b[17] = 77;
-        b[22] = 1;
-        assert_eq!(
-            parse_mouse(&b),
-            Some(Level {
-                percent: 77,
-                charging: true
-            })
-        );
-        b[18] = 1;
-        assert_eq!(parse_mouse(&b), None);
-    }
-    #[test]
-    fn headset_frames() {
-        assert_eq!(parse_headset(&[0x66, 0x89, 0x0e, 0xd7, 48]), Some(48));
-        assert_eq!(parse_headset(&[0x66, 0x89, 0, 0, 48]), None);
-        assert_eq!(parse_headset(&[0x66, 0x89, 1, 0, 101]), None);
-    }
+    Some(found)
 }

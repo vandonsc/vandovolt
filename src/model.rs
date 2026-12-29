@@ -1,0 +1,271 @@
+//! Device model shared by protocols, the device manager, tray icons, menu and panel.
+//!
+//! Battery information is modelled honestly: protocols that only expose coarse
+//! levels must report `Battery::Approximate`, never an invented percentage.
+
+/// Exact readings at or below this value are treated as low battery.
+pub const LOW_BATTERY_PERCENT: u8 = 10;
+const MAX_DEVICE_ID_LEN: usize = 64;
+
+/// Returns true for identifiers safe to persist in `config.ini` and to use as keys.
+pub fn is_valid_device_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_DEVICE_ID_LEN
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
+        })
+}
+
+/// Stable identifier of a physical device model/unit, independent of HID interface order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceId(String);
+
+impl DeviceId {
+    pub fn new(value: &str) -> Option<Self> {
+        is_valid_device_id(value).then(|| Self(value.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+// Variants not yet produced by any protocol are reserved for later roadmap stages.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Mouse,
+    Headset,
+    Headphones,
+    Keyboard,
+    Gamepad,
+    Other,
+}
+
+impl Category {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mouse => "Mouse",
+            Self::Headset => "Headset",
+            Self::Headphones => "Fones de ouvido",
+            Self::Keyboard => "Teclado",
+            Self::Gamepad => "Controle",
+            Self::Other => "Periférico",
+        }
+    }
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Self::Headset | Self::Headphones => Glyph::Headset,
+            Self::Mouse => Glyph::Mouse,
+            _ => Glyph::Generic,
+        }
+    }
+}
+
+/// Visual symbol used by tray icons and the hover panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Headset,
+    Mouse,
+    Generic,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    /// USB HID interface whose physical link (cable or receiver) is not distinguished.
+    UsbHid,
+    UsbReceiver,
+    UsbCable,
+    Bluetooth,
+    Unknown,
+}
+
+impl Connection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UsbHid => "USB HID",
+            Self::UsbReceiver => "Receptor USB 2.4 GHz",
+            Self::UsbCable => "Cabo USB",
+            Self::Bluetooth => "Bluetooth",
+            Self::Unknown => "Desconhecida",
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApproxLevel {
+    Critical,
+    Low,
+    Medium,
+    High,
+    Full,
+}
+
+impl ApproxLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Critical => "crítico",
+            Self::Low => "baixo",
+            Self::Medium => "médio",
+            Self::High => "alto",
+            Self::Full => "cheio",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Critical => "Crítico",
+            Self::Low => "Baixo",
+            Self::Medium => "Médio",
+            Self::High => "Alto",
+            Self::Full => "Cheio",
+        }
+    }
+    /// Visual fill for progress bars only; never displayed as a number.
+    pub fn nominal_fraction(self) -> f32 {
+        match self {
+            Self::Critical => 0.1,
+            Self::Low => 0.25,
+            Self::Medium => 0.5,
+            Self::High => 0.75,
+            Self::Full => 1.0,
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Battery {
+    Exact(u8),
+    Approximate(ApproxLevel),
+    Unknown,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargeState {
+    Charging,
+    Discharging,
+    Full,
+    Unknown,
+}
+
+/// One validated battery reading returned by a protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub battery: Battery,
+    pub charge: ChargeState,
+}
+
+/// Exact level consumed by the compact tray renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Level {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+impl Reading {
+    pub fn is_charging(self) -> bool {
+        self.charge == ChargeState::Charging
+    }
+    pub fn is_low(self) -> bool {
+        match self.battery {
+            Battery::Exact(percent) => percent <= LOW_BATTERY_PERCENT,
+            Battery::Approximate(level) => level == ApproxLevel::Critical,
+            Battery::Unknown => false,
+        }
+    }
+    /// Only exact readings are rendered as numbers in the compact tray icon.
+    pub fn display_level(self) -> Option<Level> {
+        match self.battery {
+            Battery::Exact(percent) => Some(Level {
+                percent: percent.min(100),
+                charging: self.is_charging(),
+            }),
+            _ => None,
+        }
+    }
+    pub fn short_label(self) -> String {
+        match self.battery {
+            Battery::Exact(percent) => format!("{percent}%"),
+            Battery::Approximate(level) => format!("{} (aprox.)", level.title()),
+            Battery::Unknown => "nível desconhecido".into(),
+        }
+    }
+    pub fn describe(self) -> String {
+        let mut text = match self.battery {
+            Battery::Exact(percent) => format!("{percent}%"),
+            Battery::Approximate(level) => format!("nível aproximado: {}", level.label()),
+            Battery::Unknown => "nível desconhecido".into(),
+        };
+        match self.charge {
+            ChargeState::Charging => text.push_str(" — carregando"),
+            ChargeState::Full => text.push_str(" — carga completa"),
+            _ => {}
+        }
+        text
+    }
+}
+
+/// Static and dynamic identity of a detected device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub id: DeviceId,
+    pub name: String,
+    pub manufacturer: String,
+    pub model: String,
+    pub category: Category,
+    pub connection: Connection,
+    /// Tray icon id used by earlier versions; keeps Windows icon placement preferences.
+    pub legacy_uid: Option<u16>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_id_validation() {
+        assert!(is_valid_device_id("hyperx-cloud-iii-wireless"));
+        assert!(is_valid_device_id("bt.00_11"));
+        assert!(!is_valid_device_id(""));
+        assert!(!is_valid_device_id("Upper"));
+        assert!(!is_valid_device_id("has space"));
+        assert!(!is_valid_device_id("a=b"));
+        assert!(!is_valid_device_id(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn reading_semantics() {
+        let low = Reading {
+            battery: Battery::Exact(10),
+            charge: ChargeState::Discharging,
+        };
+        assert!(low.is_low());
+        assert_eq!(low.describe(), "10%");
+        assert_eq!(
+            low.display_level(),
+            Some(Level {
+                percent: 10,
+                charging: false
+            })
+        );
+        let charging = Reading {
+            battery: Battery::Exact(55),
+            charge: ChargeState::Charging,
+        };
+        assert!(!charging.is_low());
+        assert_eq!(charging.describe(), "55% — carregando");
+        let approx = Reading {
+            battery: Battery::Approximate(ApproxLevel::Medium),
+            charge: ChargeState::Unknown,
+        };
+        assert_eq!(approx.display_level(), None);
+        assert_eq!(approx.describe(), "nível aproximado: médio");
+        assert!(Reading {
+            battery: Battery::Approximate(ApproxLevel::Critical),
+            charge: ChargeState::Unknown
+        }
+        .is_low());
+    }
+}

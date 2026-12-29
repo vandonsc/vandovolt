@@ -16,7 +16,7 @@ Legenda de status:
 | :---: | --- | :---: |
 | 01 | Diagnóstico e preservação da versão atual | **Concluída** |
 | 02 | Renomeação completa para VandoVolt | **Concluída** |
-| 03 | Arquitetura dinâmica e extensível | **Pendente** |
+| 03 | Arquitetura dinâmica e extensível | **Concluída** |
 | 04 | Suporte amplo a controles | **Pendente** |
 | 05 | Compatibilidade com outros periféricos | **Pendente** |
 | 06 | Auditoria e hardening de segurança | **Pendente** |
@@ -55,12 +55,21 @@ Legenda de status:
 ---
 
 ### ETAPA 03 — Arquitetura dinâmica e extensível
-- **Status:** Pendente
-- **Escopo planejado:**
-  - Remover acoplamento estático de 2 slots (`[Option<Level>; 2]`, arrays fixos e `device == 0/1`).
-  - Introduzir modelo rico de dispositivos (IDs estáveis, fabricante/modelo/nome comercial, `enum` de categorias, tipo de conexão, nível exato vs aproximado vs desconhecido, estado de carregamento e última leitura válida por dispositivo).
-  - Modularizar protocolos (`src/protocols/...`) preservando 100% do comportamento de *HyperX Cloud III Wireless* e *NZXT Lift Elite Wireless*.
-  - Suportar múltiplos dispositivos simultâneos, deduplicação de interfaces, conexão/desconexão dinâmica, ícones dinâmicos no System Tray, preferências individuais, submenu *Dispositivos* e isolamento de falhas por dispositivo.
+- **Status:** Concluída
+- **Entregas realizadas:**
+  - Modelo de domínio em `src/model.rs`: `DeviceId` estável e validado, `DeviceInfo` (nome, fabricante, modelo), `Category` e `Connection` como enums, `Battery` (`Exact` / `Approximate` / `Unknown`) e `ChargeState` (`Charging` / `Discharging` / `Full` / `Unknown`).
+  - Protocolos separados em `src/protocols/` (`hyperx_cloud_iii.rs`, `nzxt_lift_elite.rs`, `hid_io.rs`) com registro `Descriptor`. Bytes enviados, filtros de interface e validações foram preservados integralmente.
+  - `src/devices.rs` virou gerenciador genérico: descoberta sem envio de relatórios (`detect`), varredura com deduplicação por `DeviceId` (regra original preservada) e isolamento de falhas por dispositivo (`catch_unwind`).
+  - Vários dispositivos simultâneos, com criação e remoção dinâmica de ícones. Os IDs `1` e `2` foram preservados para HyperX e NZXT, e novos dispositivos recebem IDs estáveis por hash. Um ícone da marca aparece quando não há ícones de dispositivo.
+  - Detecção de conexão e desconexão via `WM_DEVICECHANGE` e retomada via `WM_POWERBROADCAST`, com debounce de 1,5 s e sem polling adicional.
+  - Última leitura válida guardada por dispositivo e exibida no painel com indicação de idade.
+  - Submenu *Dispositivos* com estado, fabricante/modelo, categoria/conexão e preferências individuais (mostrar ícone e alertas) persistidas em `config.ini` com validação e limite de 64 entradas.
+  - Endurecimento: locks envenenados recuperados, reagendamento de varreduras concorrentes, falha de criação de thread tratada e `&` escapado nos menus.
+  - Testes automatizados passaram de 6 para 15. Arquitetura documentada em `docs/ARCHITECTURE.md`.
+- **Observações / Pendências registradas para acompanhamento:**
+  - Validação funcional em hardware real (HyperX e NZXT) e inspeção visual da bandeja dependem do proprietário.
+  - Duas unidades idênticas do mesmo modelo continuam agrupadas, pois o identificador vem do modelo (comportamento original).
+  - Leituras aproximadas ainda usam o estado neutro no ícone compacto; a representação visual definitiva fica para a Etapa 04, com o primeiro protocolo aproximado real.
 
 ---
 

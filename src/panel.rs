@@ -1,4 +1,4 @@
-use crate::devices::Level;
+use crate::model::{Battery, ChargeState, Glyph, Level, Reading};
 use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
@@ -12,20 +12,101 @@ use windows_sys::Win32::{
     UI::{HiDpi::GetDpiForWindow, Shell::*, WindowsAndMessaging::*},
 };
 
-#[derive(Clone, Copy)]
-struct Data {
-    device: usize,
-    level: Option<Level>,
-    updated: Option<Instant>,
+/// Snapshot of one device rendered by the hover panel. No HID I/O happens here.
+#[derive(Clone)]
+pub struct View {
+    pub name: String,
+    pub glyph: Glyph,
+    pub present: bool,
+    pub reading: Option<Reading>,
+    pub read_at: Option<Instant>,
+    pub last_valid: Option<(Reading, Instant)>,
 }
 
-static DATA: Mutex<Data> = Mutex::new(Data {
-    device: 0,
-    level: None,
-    updated: None,
-});
+impl View {
+    fn empty() -> Self {
+        Self {
+            name: "VandoVolt".into(),
+            glyph: Glyph::Generic,
+            present: false,
+            reading: None,
+            read_at: None,
+            last_valid: None,
+        }
+    }
+    fn current(&self) -> Option<Reading> {
+        self.reading.filter(|_| self.present)
+    }
+}
+
+fn panel_status(data: &View) -> &'static str {
+    if !data.present {
+        return "Desconectado";
+    }
+    match data.reading {
+        None => "Sem resposta do dispositivo",
+        Some(r) if r.is_charging() => "Conectado · carregando",
+        Some(r) if r.is_low() => "Conectado · bateria baixa",
+        Some(r) if r.charge == ChargeState::Full => "Conectado · carga completa",
+        Some(r) if r.charge == ChargeState::Unknown => "Conectado",
+        Some(_) => "Conectado · descarregando",
+    }
+}
+
+fn headline(data: &View) -> String {
+    match data.current().map(|r| r.battery) {
+        Some(Battery::Exact(percent)) => format!("{percent}%"),
+        Some(Battery::Approximate(level)) => level.title().into(),
+        _ => "—".into(),
+    }
+}
+
+fn bar_fraction(data: &View) -> Option<f32> {
+    match data.current()?.battery {
+        Battery::Exact(percent) => Some(percent.min(100) as f32 / 100.0),
+        Battery::Approximate(level) => Some(level.nominal_fraction()),
+        Battery::Unknown => None,
+    }
+}
+
+/// Level used only to choose the accent color.
+fn accent_level(data: &View) -> Option<Level> {
+    let reading = data.current()?;
+    reading.display_level().or(Some(Level {
+        percent: if reading.is_low() { 10 } else { 50 },
+        charging: reading.is_charging(),
+    }))
+}
+
+fn ago(time: Instant) -> String {
+    let seconds = time.elapsed().as_secs();
+    if seconds < 60 {
+        "agora".into()
+    } else if seconds < 3600 {
+        format!("há {} min", seconds / 60)
+    } else {
+        format!("há {} h", seconds / 3600)
+    }
+}
+
+fn freshness(data: &View) -> String {
+    if data.current().is_some() {
+        if let Some(time) = data.read_at {
+            return format!("Atualizado {}", ago(time));
+        }
+    }
+    if let Some((reading, time)) = data.last_valid {
+        return format!("Última leitura: {} · {}", reading.short_label(), ago(time));
+    }
+    if data.read_at.is_none() {
+        "Ainda não atualizado".into()
+    } else {
+        "Nenhuma leitura válida recebida".into()
+    }
+}
+
+static DATA: Mutex<Option<View>> = Mutex::new(None);
 static GDIPLUS_TOKEN: Mutex<usize> = Mutex::new(0);
-const NAMES: [&str; 2] = ["HyperX Cloud III Wireless", "NZXT Lift Elite Wireless"];
 
 fn w(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -116,31 +197,21 @@ pub unsafe fn destroy(hwnd: HWND) {
     }
 }
 
-pub unsafe fn show(
-    panel: HWND,
-    owner: HWND,
-    device: usize,
-    level: Option<Level>,
-    updated: Option<Instant>,
-) -> bool {
+pub unsafe fn show(panel: HWND, owner: HWND, uid: u32, view: View) -> bool {
     if panel.is_null() {
         return false;
     }
     let identifier = NOTIFYICONIDENTIFIER {
         cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
         hWnd: owner,
-        uID: (device + 1) as u32,
+        uID: uid,
         guidItem: zeroed(),
     };
     let mut icon_rect: RECT = zeroed();
     if Shell_NotifyIconGetRect(&identifier, &mut icon_rect) < 0 {
         return false;
     }
-    *DATA.lock().unwrap() = Data {
-        device,
-        level,
-        updated,
-    };
+    *DATA.lock().unwrap_or_else(|p| p.into_inner()) = Some(view);
     let width = scale(panel, 348);
     let height = scale(panel, 176);
     let monitor = MonitorFromRect(&icon_rect, MONITOR_DEFAULTTONEAREST);
@@ -248,8 +319,12 @@ unsafe fn paint(hwnd: HWND) {
     if GdipCreateFromHDC(memory, &mut graphics) == 0 {
         GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias8x8);
         GdipSetTextRenderingHint(graphics, TextRenderingHintAntiAliasGridFit);
-        let data = *DATA.lock().unwrap();
-        let colors = palette(light_theme(), data.level);
+        let data = DATA
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .unwrap_or_else(View::empty);
+        let colors = palette(light_theme(), accent_level(&data));
         GdipGraphicsClear(graphics, colors.border);
         fill_round(
             graphics,
@@ -270,25 +345,20 @@ unsafe fn paint(hwnd: HWND) {
             scale(hwnd, 13) as f32,
             colors.surface,
         );
-        draw_panel_device(graphics, hwnd, data.device, colors.accent);
+        draw_panel_device(graphics, hwnd, data.glyph, colors.accent);
 
         let left = scale(hwnd, 88) as f32;
         draw_text(
             graphics,
             hwnd,
-            NAMES[data.device],
+            &data.name,
             left,
             scale(hwnd, 15) as f32,
             15.5,
             FontStyleBold,
             colors.foreground,
         );
-        let status = match data.level {
-            Some(l) if l.charging => "Conectado · carregando",
-            Some(l) if l.percent <= 10 => "Conectado · bateria baixa",
-            Some(_) => "Conectado · descarregando",
-            None => "Desconectado",
-        };
+        let status = panel_status(&data);
         fill_ellipse(
             graphics,
             left,
@@ -306,9 +376,7 @@ unsafe fn paint(hwnd: HWND) {
             FontStyleRegular,
             colors.muted,
         );
-        let percent = data
-            .level
-            .map_or_else(|| "—".into(), |l| format!("{}%", l.percent));
+        let percent = headline(&data);
         draw_text(
             graphics,
             hwnd,
@@ -332,8 +400,8 @@ unsafe fn paint(hwnd: HWND) {
             scale(hwnd, 4) as f32,
             colors.track,
         );
-        if let Some(level) = data.level {
-            let fill = (bar_width * level.percent as f32 / 100.0).max(scale(hwnd, 7) as f32);
+        if let Some(fraction) = bar_fraction(&data) {
+            let fill = (bar_width * fraction).max(scale(hwnd, 7) as f32);
             fill_round(
                 graphics,
                 bar_x,
@@ -344,19 +412,7 @@ unsafe fn paint(hwnd: HWND) {
                 colors.accent,
             );
         }
-        let elapsed = data.updated.map_or_else(
-            || "Ainda não atualizado".into(),
-            |time| {
-                let seconds = time.elapsed().as_secs();
-                if seconds < 60 {
-                    "Atualizado agora".into()
-                } else if seconds < 3600 {
-                    format!("Atualizado há {} min", seconds / 60)
-                } else {
-                    format!("Atualizado há {} h", seconds / 3600)
-                }
-            },
-        );
+        let elapsed = freshness(&data);
         draw_text(
             graphics,
             hwnd,
@@ -386,7 +442,7 @@ unsafe fn paint(hwnd: HWND) {
     EndPaint(hwnd, &ps);
 }
 
-unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, device: usize, color: u32) {
+unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, glyph: Glyph, color: u32) {
     let mut pen = null_mut();
     GdipCreatePen1(color, scale(hwnd, 2) as f32 + 0.5, UnitPixel, &mut pen);
     if pen.is_null() {
@@ -395,7 +451,7 @@ unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, device: usize
     GdipSetPenStartCap(pen, LineCapRound);
     GdipSetPenEndCap(pen, LineCapRound);
     GdipSetPenLineJoin(pen, LineJoinRound);
-    if device == 0 {
+    if glyph == Glyph::Headset {
         let x = scale(hwnd, 24) as f32;
         let y = scale(hwnd, 25) as f32;
         let width = scale(hwnd, 42) as f32;
@@ -425,7 +481,7 @@ unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, device: usize
             scale(hwnd, 59) as f32,
             scale(hwnd, 66) as f32,
         );
-    } else {
+    } else if glyph == Glyph::Mouse {
         let mut path = null_mut();
         GdipCreatePath(FillModeAlternate, &mut path);
         let cx = scale(hwnd, 45) as f32;
@@ -487,6 +543,27 @@ unsafe fn draw_panel_device(graphics: *mut GpGraphics, hwnd: HWND, device: usize
             scale(hwnd, 26) as f32,
             cx,
             scale(hwnd, 40) as f32,
+        );
+    } else {
+        // Neutral battery glyph for categories without a dedicated symbol yet.
+        let path = rounded_path(
+            scale(hwnd, 25) as f32,
+            scale(hwnd, 35) as f32,
+            scale(hwnd, 36) as f32,
+            scale(hwnd, 24) as f32,
+            scale(hwnd, 5) as f32,
+        );
+        if !path.is_null() {
+            GdipDrawPath(graphics, pen, path);
+            GdipDeletePath(path);
+        }
+        GdipDrawLine(
+            graphics,
+            pen,
+            scale(hwnd, 65) as f32,
+            scale(hwnd, 43) as f32,
+            scale(hwnd, 65) as f32,
+            scale(hwnd, 51) as f32,
         );
     }
     GdipDeletePen(pen);

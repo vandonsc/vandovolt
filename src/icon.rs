@@ -1,4 +1,7 @@
-use crate::{config::Style, devices::Level};
+use crate::{
+    config::Style,
+    model::{Glyph, Level},
+};
 use std::{mem::zeroed, ptr::null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 
@@ -24,21 +27,16 @@ fn gauge_fill(level: Option<Level>) -> u32 {
     }
 }
 
-pub unsafe fn create(device: usize, level: Option<Level>, style: Style) -> HICON {
-    create_sized(device, level, style, GetSystemMetrics(SM_CXSMICON).max(16))
+pub unsafe fn create(glyph: Glyph, level: Option<Level>, style: Style) -> HICON {
+    create_sized(glyph, level, style, GetSystemMetrics(SM_CXSMICON).max(16))
 }
 
-pub unsafe fn create_sized(
-    device: usize,
-    level: Option<Level>,
-    style: Style,
-    output: i32,
-) -> HICON {
-    create_sized_colored(device, level, style, output, 0x00ffffff)
+pub unsafe fn create_sized(glyph: Glyph, level: Option<Level>, style: Style, output: i32) -> HICON {
+    create_sized_colored(glyph, level, style, output, 0x00ffffff)
 }
 
 pub unsafe fn create_sized_colored(
-    device: usize,
+    glyph: Glyph,
     level: Option<Level>,
     style: Style,
     output: i32,
@@ -64,10 +62,12 @@ pub unsafe fn create_sized_colored(
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     match style {
         Style::Percent => draw_percent(dc, size, level, true),
+        // Categories without a dedicated glyph yet fall back to the numeric style.
+        _ if glyph == Glyph::Generic => draw_percent(dc, size, level, true),
         Style::IconPercent => {
-            draw_badged_device(dc, device, size, level);
+            draw_badged_device(dc, glyph, size, level);
         }
-        Style::Gauge => draw_integrated_gauge(dc, device, size, level, gauge_fill(level)),
+        Style::Gauge => draw_integrated_gauge(dc, glyph, size, level, gauge_fill(level)),
     }
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);
@@ -212,8 +212,8 @@ unsafe fn draw_percent(dc: HDC, size: i32, level: Option<Level>, percent_sign: b
         700,
     );
 }
-unsafe fn draw_badged_device(dc: HDC, device: usize, size: i32, level: Option<Level>) {
-    if device == 0 {
+unsafe fn draw_badged_device(dc: HDC, glyph: Glyph, size: i32, level: Option<Level>) {
+    if glyph == Glyph::Headset {
         draw_headset(dc, size / 16, size / 16, size * 7 / 8, size * 7 / 8);
     } else {
         draw_mouse(dc, size * 9 / 32, size / 32, size * 7 / 16, size * 15 / 16);
@@ -285,8 +285,8 @@ unsafe fn draw_mouse(dc: HDC, x: i32, y: i32, width: i32, height: i32) {
     MoveToEx(dc, x + width / 2, y, null_mut());
     LineTo(dc, x + width / 2, y + height * 2 / 5);
 }
-unsafe fn draw_device_outline(dc: HDC, device: usize, x: i32, y: i32, width: i32, height: i32) {
-    if device == 0 {
+unsafe fn draw_device_outline(dc: HDC, glyph: Glyph, x: i32, y: i32, width: i32, height: i32) {
+    if glyph == Glyph::Headset {
         draw_headset(dc, x, y, width, height);
     } else {
         draw_mouse(dc, x, y, width, height);
@@ -294,7 +294,7 @@ unsafe fn draw_device_outline(dc: HDC, device: usize, x: i32, y: i32, width: i32
 }
 unsafe fn draw_integrated_gauge(
     dc: HDC,
-    device: usize,
+    glyph: Glyph,
     size: i32,
     level: Option<Level>,
     fill_color: u32,
@@ -307,7 +307,7 @@ unsafe fn draw_integrated_gauge(
     let height = size * 15 / 16;
     let percent = level.map_or(0, |l| l.percent as i32);
     let brush = CreateSolidBrush(fill_color);
-    if device == 1 {
+    if glyph == Glyph::Mouse {
         let mouse_width = width * 5 / 7;
         let mouse_x = x + (width - mouse_width) / 2;
         let inner = RECT {
@@ -378,13 +378,13 @@ unsafe fn draw_integrated_gauge(
     };
     let outline_pen = CreatePen(PS_SOLID, (size / 8).max(SUPERSAMPLE * 2), outline_color);
     let previous_pen = SelectObject(dc, outline_pen as _);
-    if device == 0 {
-        draw_device_outline(dc, device, x, y, width, height);
+    if glyph == Glyph::Headset {
+        draw_device_outline(dc, glyph, x, y, width, height);
     } else {
         let mouse_width = width * 5 / 7;
         draw_device_outline(
             dc,
-            device,
+            glyph,
             x + (width - mouse_width) / 2,
             y,
             mouse_width,

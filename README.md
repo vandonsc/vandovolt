@@ -2,7 +2,7 @@
 
 *A lightweight, secure and open-source wireless peripheral battery monitor for Windows, built with Rust.*
 
-**VandoVolt** é um monitor de bateria para periféricos sem fio leve, seguro e de código aberto para Windows 11 (`x86_64`), desenvolvido em Rust com APIs nativas Win32/GDI/GDI+ e `hidapi`. Atualmente exibe as baterias do **HyperX Cloud III Wireless** e do **NZXT Lift Elite Wireless** como ícones independentes na área de notificação do Windows.
+**VandoVolt** é um monitor de bateria para periféricos sem fio leve, seguro e de código aberto para Windows 11 (`x86_64`), desenvolvido em Rust com APIs nativas Win32/GDI/GDI+ e `hidapi`. A arquitetura é dinâmica: cada dispositivo compatível detectado recebe seu próprio ícone na área de notificação. Protocolos implementados e validados em hardware real: **HyperX Cloud III Wireless** e **NZXT Lift Elite Wireless**.
 
 ## Compilação e instalação
 
@@ -15,7 +15,8 @@
 
 ## Uso
 
-- Cada periférico possui seu próprio ícone e tooltip nativo identificado (`VandoVolt — <Dispositivo>: <Estado>`).
+- Cada periférico compatível conectado ganha seu próprio ícone e tooltip (`VandoVolt — <Dispositivo>: <Estado>`). O ícone aparece ao conectar e some ao desconectar; quando nenhum ícone de dispositivo está visível, o ícone da marca VandoVolt mantém o menu acessível.
+- O submenu **Dispositivos** mostra estado, fabricante, modelo, categoria e conexão de cada dispositivo, com opções individuais para mostrar o ícone e ativar alertas.
 - Clique com o botão esquerdo em qualquer ícone para atualizar imediatamente.
 - Clique com o botão direito para abrir o menu de configurações do **VandoVolt**.
 - Estilos disponíveis: **Ícone + porcentagem**, **Somente porcentagem** e **Ícone com indicador de carga**.
@@ -50,7 +51,7 @@ As prévias em escala 2× ficam em `design/previews/`, cobrindo temas claro e es
 
 ## Protocolos
 
-A leitura HID permanece isolada em `src/devices.rs`. Ela utiliza apenas consultas de telemetria e não altera firmware ou configurações dos periféricos.
+Os protocolos ficam em `src/protocols/`, com um módulo por família de dispositivos, e são selecionados por filtro estrito `(VID, PID, UsagePage, Usage)`. Eles usam apenas consultas de telemetria e não alteram firmware nem configurações dos periféricos. A arquitetura, o fluxo de detecção e o guia para novos protocolos estão em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). A compatibilidade é anunciada somente para protocolos efetivamente implementados.
 
 ## Migração de versões anteriores (Peripheral Battery -> VandoVolt)
 

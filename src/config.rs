@@ -1,3 +1,4 @@
+use crate::model::is_valid_device_id;
 use std::{
     env, fs,
     io::Read,
@@ -14,6 +15,55 @@ const LEGACY_STARTUP_VALUE_NAME: &str = "PeripheralBattery";
 const CONFIG_FILE_NAME: &str = "config.ini";
 const EXE_FILE_NAME: &str = "VandoVolt.exe";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const MAX_DEVICE_PREFS: usize = 64;
+const DEVICE_KEY_PREFIX: &str = "device.";
+
+/// Per-device preferences, keyed by the stable device id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DevicePref {
+    pub id: String,
+    pub visible: bool,
+    pub alerts: bool,
+}
+
+impl DevicePref {
+    fn new(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            visible: true,
+            alerts: true,
+        }
+    }
+    fn is_default(&self) -> bool {
+        self.visible && self.alerts
+    }
+}
+
+/// Effective preference for a device (defaults when never customized).
+pub fn pref(prefs: &[DevicePref], id: &str) -> DevicePref {
+    prefs
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .unwrap_or_else(|| DevicePref::new(id))
+}
+
+/// Updates (or creates, within limits) the preference of a valid device id.
+pub fn update_pref(prefs: &mut Vec<DevicePref>, id: &str, change: impl FnOnce(&mut DevicePref)) {
+    if !is_valid_device_id(id) {
+        return;
+    }
+    if let Some(existing) = prefs.iter_mut().find(|p| p.id == id) {
+        change(existing);
+        return;
+    }
+    if prefs.len() >= MAX_DEVICE_PREFS {
+        return;
+    }
+    let mut created = DevicePref::new(id);
+    change(&mut created);
+    prefs.push(created);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -170,7 +220,7 @@ fn migrate_config() -> Option<PathBuf> {
     Some(current)
 }
 
-fn parse_ini(text: &str, config: &mut Config) {
+fn parse_ini(text: &str, config: &mut Config, prefs: &mut Vec<DevicePref>) {
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
@@ -197,7 +247,20 @@ fn parse_ini(text: &str, config: &mut Config) {
             "startup" => config.start_with_windows = value.trim() == "true",
             "alerts" => config.alerts = value.trim() != "false",
             "hover_panel" => config.hover_panel = value.trim() != "false",
-            _ => {}
+            other => {
+                let Some((id, field)) = other
+                    .strip_prefix(DEVICE_KEY_PREFIX)
+                    .and_then(|rest| rest.rsplit_once('.'))
+                else {
+                    continue;
+                };
+                let enabled = value.trim() != "false";
+                match field {
+                    "visible" => update_pref(prefs, id, |p| p.visible = enabled),
+                    "alerts" => update_pref(prefs, id, |p| p.alerts = enabled),
+                    _ => {}
+                }
+            }
         }
     }
 }
@@ -215,36 +278,50 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn load() -> Self {
+    pub fn load() -> (Self, Vec<DevicePref>) {
         let mut result = Self::default();
+        let mut prefs = Vec::new();
         let Some(path) = migrate_config() else {
-            return result;
+            return (result, prefs);
         };
         migrate_startup_entry();
         if let Some(text) = read_config_text(&path) {
-            parse_ini(&text, &mut result);
+            parse_ini(&text, &mut result, &mut prefs);
         }
         // The registry is authoritative because installers or the user may have
         // changed this setting outside the application.
         result.start_with_windows = startup_exists();
-        result
+        (result, prefs)
     }
 
-    fn to_ini_string(self) -> String {
+    fn to_ini_string(self, prefs: &[DevicePref]) -> String {
         let style = match self.style {
             Style::IconPercent => "icon_percent",
             Style::Percent => "percent",
             Style::Gauge => "gauge",
         };
-        format!(
+        let mut text = format!(
             "style={style}\ninterval={}\nstartup={}\nalerts={}\nhover_panel={}\n",
             self.interval_minutes, self.start_with_windows, self.alerts, self.hover_panel
-        )
+        );
+        for pref in prefs
+            .iter()
+            .filter(|p| !p.is_default() && is_valid_device_id(&p.id))
+            .take(MAX_DEVICE_PREFS)
+        {
+            text.push_str(&format!(
+                "{DEVICE_KEY_PREFIX}{id}.visible={}\n{DEVICE_KEY_PREFIX}{id}.alerts={}\n",
+                pref.visible,
+                pref.alerts,
+                id = pref.id
+            ));
+        }
+        text
     }
 
-    pub fn save(self) {
+    pub fn save(self, prefs: &[DevicePref]) {
         let Some((path, _)) = paths() else { return };
-        let _ = write_atomic(&path, &self.to_ini_string());
+        let _ = write_atomic(&path, &self.to_ini_string(prefs));
     }
 
     pub fn apply_startup(enabled: bool) -> bool {
@@ -371,7 +448,14 @@ mod tests {
             alerts: false,
             hover_panel: false,
         };
-        let serialized = original.to_ini_string();
+        let mut prefs = Vec::new();
+        update_pref(&mut prefs, "nzxt-lift-elite-wireless", |p| {
+            p.visible = false
+        });
+        update_pref(&mut prefs, "hyperx-cloud-iii-wireless", |p| p.alerts = true);
+        let serialized = original.to_ini_string(&prefs);
+        // Default preferences are not written, keeping the file minimal.
+        assert!(!serialized.contains("hyperx"));
         let mut parsed = Config {
             style: Style::IconPercent,
             interval_minutes: 5,
@@ -379,16 +463,49 @@ mod tests {
             alerts: true,
             hover_panel: true,
         };
-        parse_ini(&serialized, &mut parsed);
+        let mut parsed_prefs = Vec::new();
+        parse_ini(&serialized, &mut parsed, &mut parsed_prefs);
         assert_eq!(parsed, original);
+        assert!(!pref(&parsed_prefs, "nzxt-lift-elite-wireless").visible);
+        assert!(pref(&parsed_prefs, "nzxt-lift-elite-wireless").alerts);
+        assert!(pref(&parsed_prefs, "unknown-device").visible);
 
         // Invalid interval and unknown keys must leave validated fields intact.
         parse_ini(
             "# comment\ninterval=99\nstyle=percent\nunknown=1\n",
             &mut parsed,
+            &mut parsed_prefs,
         );
         assert_eq!(parsed.interval_minutes, 15);
         assert_eq!(parsed.style, Style::Percent);
+    }
+
+    #[test]
+    fn device_prefs_reject_invalid_ids_and_respect_limit() {
+        let mut config = Config {
+            style: Style::IconPercent,
+            interval_minutes: 5,
+            start_with_windows: false,
+            alerts: true,
+            hover_panel: true,
+        };
+        let mut prefs = Vec::new();
+        parse_ini(
+            "device.Bad Id.visible=false\ndevice..alerts=false\ndevice.ok-1.color=red\ndevice.ok-2.alerts=false\n",
+            &mut config,
+            &mut prefs,
+        );
+        assert_eq!(prefs.len(), 1);
+        assert_eq!(prefs[0].id, "ok-2");
+        assert!(!prefs[0].alerts);
+
+        let mut many = String::new();
+        for index in 0..200 {
+            many.push_str(&format!("device.d{index}.visible=false\n"));
+        }
+        let mut limited = Vec::new();
+        parse_ini(&many, &mut config, &mut limited);
+        assert_eq!(limited.len(), MAX_DEVICE_PREFS);
     }
 
     #[test]

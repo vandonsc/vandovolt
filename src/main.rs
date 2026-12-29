@@ -2,16 +2,19 @@
 mod config;
 mod devices;
 mod icon;
+mod model;
 mod panel;
+mod protocols;
 
 use config::{Config, Style};
-use devices::Level;
+use devices::Detected;
+use model::{DeviceInfo, Reading};
 use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
+        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+        Mutex, MutexGuard,
     },
     thread,
     time::Instant,
@@ -24,13 +27,30 @@ use windows_sys::Win32::{
 
 const UPDATE: u32 = WM_APP + 1;
 const TRAY: u32 = WM_APP + 2;
+const RESCAN: u32 = WM_APP + 3;
 const APP_NAME: &str = "VandoVolt";
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\VandoVolt";
 const MESSAGE_WINDOW_CLASS: &str = "VandoVoltMessageWindow";
 const LEGACY_MESSAGE_WINDOW_CLASS: &str = "PeripheralBatteryMessageWindow";
 const LEGACY_WINDOW_TITLE: &str = "Peripheral Battery";
-const DEVICE_IDS: [u32; 2] = [1, 2];
-const DEVICE_NAMES: [&str; 2] = ["HyperX Cloud III Wireless", "NZXT Lift Elite Wireless"];
+
+const TIMER_POLL: usize = 1;
+const TIMER_HOVER: usize = 2;
+const TIMER_DEVICE_CHANGE: usize = 3;
+const HOVER_DELAY_MS: u32 = 500;
+/// Device arrival/removal and resume events are coalesced before a single rescan.
+const DEVICE_CHANGE_DEBOUNCE_MS: u32 = 1500;
+const DBT_DEVNODES_CHANGED: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+
+/// Fallback tray icon shown only when no device icon is visible, so the menu stays reachable.
+const APP_ICON_UID: u32 = 100;
+const APP_ICON_RESOURCE_ID: usize = 1;
+/// Dynamic tray ids must fit in 16 bits (NOTIFYICON_VERSION_4 reports HIWORD(lParam)).
+const DYNAMIC_UID_BASE: u32 = 0x1000;
+const DYNAMIC_UID_SPAN: u32 = 0xE000;
+const MAX_MENU_DEVICES: usize = 64;
+
 const IDM_STYLE_ICON_PERCENT: usize = 101;
 const IDM_STYLE_PERCENT: usize = 102;
 const IDM_STYLE_GAUGE: usize = 103;
@@ -40,17 +60,66 @@ const IDM_ALERTS: usize = 302;
 const IDM_HOVER_PANEL: usize = 303;
 const IDM_REFRESH: usize = 401;
 const IDM_EXIT: usize = 402;
+const IDM_DEVICE_BASE: usize = 1000;
+const IDM_DEVICE_STRIDE: usize = 4;
+const DEVICE_ACTION_VISIBLE: usize = 0;
+const DEVICE_ACTION_ALERTS: usize = 1;
 
-static LEVELS: Mutex<[Option<Level>; 2]> = Mutex::new([None, None]);
+/// Runtime state of one device known during this session.
+struct Entry {
+    info: DeviceInfo,
+    uid: u32,
+    present: bool,
+    reading: Option<Reading>,
+    read_at: Option<Instant>,
+    last_valid: Option<(Reading, Instant)>,
+    alerted: bool,
+    icon_shown: bool,
+}
+
+impl Entry {
+    fn new(info: DeviceInfo, uid: u32) -> Self {
+        Self {
+            info,
+            uid,
+            present: true,
+            reading: None,
+            read_at: None,
+            last_valid: None,
+            alerted: false,
+            icon_shown: false,
+        }
+    }
+}
+
+struct MenuDevice {
+    id: String,
+    name: String,
+    manufacturer: String,
+    model: String,
+    category: &'static str,
+    connection: &'static str,
+    present: bool,
+    reading: Option<Reading>,
+}
+
+static DEVICES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static SETTINGS: Mutex<Option<Config>> = Mutex::new(None);
+static PREFS: Mutex<Vec<config::DevicePref>> = Mutex::new(Vec::new());
 static BUSY: AtomicBool = AtomicBool::new(false);
-static ALERTED: Mutex<[bool; 2]> = Mutex::new([false, false]);
-static TASKBAR_CREATED: Mutex<u32> = Mutex::new(0);
-static PANEL: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-static HOVER_DEVICE: Mutex<Option<usize>> = Mutex::new(None);
-static LAST_UPDATE: Mutex<Option<Instant>> = Mutex::new(None);
+static PENDING: AtomicBool = AtomicBool::new(false);
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+static PANEL: AtomicIsize = AtomicIsize::new(0);
+static HOVER_UID: AtomicU32 = AtomicU32::new(0);
 static TOOLTIP_FALLBACK: AtomicBool = AtomicBool::new(false);
+static APP_ICON_SHOWN: AtomicBool = AtomicBool::new(false);
 
+/// Recovers from poisoning so one panicking thread cannot cascade into the UI thread.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 fn w(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
@@ -61,164 +130,472 @@ fn copy_w(dst: &mut [u16], value: &str) {
         *a = b;
     }
 }
+/// Escapes `&` so device names are not interpreted as menu mnemonics.
+fn menu_text(value: &str) -> String {
+    value.replace('&', "&&")
+}
+fn checked(enabled: bool) -> u32 {
+    if enabled {
+        MF_CHECKED
+    } else {
+        0
+    }
+}
 fn settings() -> Config {
-    SETTINGS.lock().unwrap().expect("settings initialized")
+    (*lock(&SETTINGS)).unwrap_or_default()
 }
 fn interval_ms(config: Config) -> u32 {
     config.interval_minutes * 60_000
 }
+fn status_text(present: bool, reading: Option<Reading>) -> String {
+    if !present {
+        return "desconectado".into();
+    }
+    reading.map_or_else(|| "sem resposta".into(), Reading::describe)
+}
+
+fn fnv1a(value: &str) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in value.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+/// Stable tray id: legacy ids keep Windows placement preferences of existing users;
+/// other devices get a hash-derived id so Windows also remembers their placement.
+fn assign_uid(info: &DeviceInfo, entries: &[Entry]) -> u32 {
+    let used = |uid: u32| uid == APP_ICON_UID || entries.iter().any(|e| e.uid == uid);
+    if let Some(legacy) = info.legacy_uid.map(u32::from) {
+        if !used(legacy) {
+            return legacy;
+        }
+    }
+    let mut offset = fnv1a(info.id.as_str()) % DYNAMIC_UID_SPAN;
+    for _ in 0..DYNAMIC_UID_SPAN {
+        let candidate = DYNAMIC_UID_BASE + offset;
+        if !used(candidate) {
+            return candidate;
+        }
+        offset = (offset + 1) % DYNAMIC_UID_SPAN;
+    }
+    DYNAMIC_UID_BASE
+}
+
+fn find_or_insert(entries: &mut Vec<Entry>, info: &DeviceInfo) -> (usize, bool) {
+    if let Some(index) = entries.iter().position(|e| e.info.id == info.id) {
+        return (index, false);
+    }
+    let uid = assign_uid(info, entries);
+    entries.push(Entry::new(info.clone(), uid));
+    (entries.len() - 1, true)
+}
+
+/// Registers devices found by a report-free enumeration (used at startup).
+fn apply_presence(entries: &mut Vec<Entry>, found: &[DeviceInfo]) {
+    for info in found {
+        let (index, _) = find_or_insert(entries, info);
+        entries[index].present = true;
+    }
+}
+
+/// Merges a full scan. Returns true when anything visible changed.
+fn apply_scan(entries: &mut Vec<Entry>, found: Vec<Detected>, now: Instant) -> bool {
+    let mut changed = false;
+    for entry in entries.iter_mut() {
+        if entry.present && !found.iter().any(|d| d.info.id == entry.info.id) {
+            entry.present = false;
+            entry.reading = None;
+            changed = true;
+        }
+    }
+    for detected in found {
+        let (index, inserted) = find_or_insert(entries, &detected.info);
+        let entry = &mut entries[index];
+        changed |= inserted;
+        if !entry.present {
+            entry.present = true;
+            changed = true;
+        }
+        if entry.info != detected.info {
+            entry.info = detected.info;
+            changed = true;
+        }
+        if entry.reading != detected.reading {
+            entry.reading = detected.reading;
+            changed = true;
+        }
+        entry.read_at = Some(now);
+        if let Some(reading) = detected.reading {
+            entry.last_valid = Some((reading, now));
+        }
+    }
+    changed
+}
 
 fn poll(hwnd: HWND) {
     if BUSY.swap(true, Ordering::AcqRel) {
+        PENDING.store(true, Ordering::Release);
         return;
     }
+    PENDING.store(false, Ordering::Release);
     let handle = hwnd as usize;
-    thread::spawn(move || {
-        let next = devices::read();
-        *LAST_UPDATE.lock().unwrap() = Some(Instant::now());
-        let changed = {
-            let mut levels = LEVELS.lock().unwrap();
-            let changed = *levels != next;
-            *levels = next;
-            changed
-        };
-        BUSY.store(false, Ordering::Release);
-        if changed {
+    let spawned = thread::Builder::new()
+        .name("vandovolt-poll".into())
+        .spawn(move || {
+            // HID I/O happens without holding any lock; the merge is short.
+            let changed = devices::scan()
+                .is_some_and(|found| apply_scan(&mut lock(&DEVICES), found, Instant::now()));
+            BUSY.store(false, Ordering::Release);
+            let rescan = PENDING.swap(false, Ordering::AcqRel);
             unsafe {
-                PostMessageW(handle as HWND, UPDATE, 0, 0);
+                if changed {
+                    PostMessageW(handle as HWND, UPDATE, 0, 0);
+                }
+                if rescan {
+                    PostMessageW(handle as HWND, RESCAN, 0, 0);
+                }
             }
-        }
-    });
+        });
+    if spawned.is_err() {
+        BUSY.store(false, Ordering::Release);
+    }
 }
 
-unsafe fn notify_data(hwnd: HWND, id: u32) -> NOTIFYICONDATAW {
+unsafe fn notify_data(hwnd: HWND, uid: u32, native_tip: bool) -> NOTIFYICONDATAW {
     let mut data: NOTIFYICONDATAW = zeroed();
     data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
     data.hWnd = hwnd;
-    data.uID = id;
+    data.uID = uid;
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    if !settings().hover_panel || TOOLTIP_FALLBACK.load(Ordering::Acquire) {
+    if native_tip {
         data.uFlags |= NIF_SHOWTIP;
     }
     data.uCallbackMessage = TRAY;
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
     data
 }
-unsafe fn update_icon(hwnd: HWND, index: usize, operation: u32) {
-    let level = LEVELS.lock().unwrap()[index];
-    let config = settings();
-    let mut data = notify_data(hwnd, DEVICE_IDS[index]);
-    data.hIcon = icon::create(index, level, config.style);
-    let status = match level {
-        Some(value) if value.charging => format!("{}% — carregando", value.percent),
-        Some(value) => format!("{}%", value.percent),
-        None => "indisponível".into(),
-    };
-    copy_w(
-        &mut data.szTip,
-        &format!("{APP_NAME} — {}: {status}", DEVICE_NAMES[index]),
-    );
-    Shell_NotifyIconW(operation, &data);
-    if operation == NIM_ADD {
+fn device_native_tip(config: Config) -> bool {
+    !config.hover_panel || TOOLTIP_FALLBACK.load(Ordering::Acquire)
+}
+/// Adds or modifies a tray icon. Takes ownership of `icon` (the shell keeps its own copy).
+unsafe fn shell_icon(
+    hwnd: HWND,
+    uid: u32,
+    operation: u32,
+    icon: HICON,
+    tip: &str,
+    native_tip: bool,
+) -> bool {
+    let mut data = notify_data(hwnd, uid, native_tip);
+    data.hIcon = icon;
+    copy_w(&mut data.szTip, tip);
+    let ok = Shell_NotifyIconW(operation, &data) != 0;
+    if ok && operation == NIM_ADD {
         data.uFlags = NIF_MESSAGE;
         Shell_NotifyIconW(NIM_SETVERSION, &data);
     }
-    if !data.hIcon.is_null() {
-        DestroyIcon(data.hIcon);
+    if !icon.is_null() {
+        DestroyIcon(icon);
+    }
+    ok
+}
+unsafe fn delete_icon(hwnd: HWND, uid: u32) {
+    let data = notify_data(hwnd, uid, false);
+    Shell_NotifyIconW(NIM_DELETE, &data);
+}
+unsafe fn update_device_icon(hwnd: HWND, entry: &Entry, operation: u32, config: Config) -> bool {
+    let level = entry.reading.and_then(Reading::display_level);
+    let icon = icon::create(entry.info.category.glyph(), level, config.style);
+    let tip = format!(
+        "{APP_NAME} — {}: {}",
+        entry.info.name,
+        status_text(entry.present, entry.reading)
+    );
+    shell_icon(
+        hwnd,
+        entry.uid,
+        operation,
+        icon,
+        &tip,
+        device_native_tip(config),
+    )
+}
+unsafe fn app_icon_handle() -> HICON {
+    let cx = GetSystemMetrics(SM_CXSMICON).max(16);
+    let cy = GetSystemMetrics(SM_CYSMICON).max(16);
+    LoadImageW(
+        GetModuleHandleW(null()),
+        std::ptr::without_provenance::<u16>(APP_ICON_RESOURCE_ID),
+        IMAGE_ICON,
+        cx,
+        cy,
+        LR_DEFAULTCOLOR,
+    ) as HICON
+}
+
+/// Reconciles tray icons with device presence and preferences.
+/// `refresh` regenerates icons that are already visible.
+unsafe fn sync_icons(hwnd: HWND, refresh: bool) {
+    let config = settings();
+    let prefs = lock(&PREFS).clone();
+    let mut shown = 0usize;
+    let mut present = 0usize;
+    let mut removed = false;
+    {
+        let mut entries = lock(&DEVICES);
+        for entry in entries.iter_mut() {
+            if entry.present {
+                present += 1;
+            }
+            let visible = entry.present && config::pref(&prefs, entry.info.id.as_str()).visible;
+            if visible {
+                if !entry.icon_shown {
+                    entry.icon_shown = update_device_icon(hwnd, entry, NIM_ADD, config);
+                } else if refresh {
+                    update_device_icon(hwnd, entry, NIM_MODIFY, config);
+                }
+            } else if entry.icon_shown {
+                delete_icon(hwnd, entry.uid);
+                entry.icon_shown = false;
+                removed = true;
+            }
+            if entry.icon_shown {
+                shown += 1;
+            }
+        }
+    }
+    if removed {
+        hide_panel(hwnd);
+    }
+    if shown == 0 {
+        let tip = if present == 0 {
+            format!("{APP_NAME} — nenhum dispositivo compatível detectado")
+        } else {
+            format!("{APP_NAME} — ícones de dispositivos ocultos")
+        };
+        if !APP_ICON_SHOWN.load(Ordering::Acquire) {
+            if shell_icon(hwnd, APP_ICON_UID, NIM_ADD, app_icon_handle(), &tip, true) {
+                APP_ICON_SHOWN.store(true, Ordering::Release);
+            }
+        } else if refresh {
+            shell_icon(
+                hwnd,
+                APP_ICON_UID,
+                NIM_MODIFY,
+                app_icon_handle(),
+                &tip,
+                true,
+            );
+        }
+    } else if APP_ICON_SHOWN.swap(false, Ordering::AcqRel) {
+        delete_icon(hwnd, APP_ICON_UID);
     }
 }
-unsafe fn update_icons(hwnd: HWND, operation: u32) {
-    for index in 0..2 {
-        update_icon(hwnd, index, operation);
+
+unsafe fn delete_all_icons(hwnd: HWND) {
+    for entry in lock(&DEVICES).iter_mut() {
+        if entry.icon_shown {
+            delete_icon(hwnd, entry.uid);
+            entry.icon_shown = false;
+        }
+    }
+    if APP_ICON_SHOWN.swap(false, Ordering::AcqRel) {
+        delete_icon(hwnd, APP_ICON_UID);
     }
 }
-unsafe fn delete_icons(hwnd: HWND) {
-    for id in DEVICE_IDS {
-        let data = notify_data(hwnd, id);
-        Shell_NotifyIconW(NIM_DELETE, &data);
-    }
-}
-unsafe fn alert(hwnd: HWND, index: usize, level: Level) {
-    let mut data = notify_data(hwnd, DEVICE_IDS[index]);
+
+unsafe fn alert(hwnd: HWND, uid: u32, name: &str, reading: Reading) {
+    let mut data = notify_data(hwnd, uid, false);
     data.uFlags = NIF_INFO;
     copy_w(
         &mut data.szInfoTitle,
         &format!("{APP_NAME} — Bateria baixa"),
     );
-    copy_w(
-        &mut data.szInfo,
-        &format!("{}: {}%", DEVICE_NAMES[index], level.percent),
-    );
+    copy_w(&mut data.szInfo, &format!("{name}: {}", reading.describe()));
     data.dwInfoFlags = NIIF_WARNING;
     Shell_NotifyIconW(NIM_MODIFY, &data);
+}
+
+/// Emits one low-battery alert per discharge cycle and device (same rule as before:
+/// re-armed only when the level rises above the threshold or charging starts).
+unsafe fn check_alerts(hwnd: HWND) {
+    let config = settings();
+    let prefs = lock(&PREFS).clone();
+    let app_icon = APP_ICON_SHOWN
+        .load(Ordering::Acquire)
+        .then_some(APP_ICON_UID);
+    let mut entries = lock(&DEVICES);
+    let fallback = entries
+        .iter()
+        .find(|e| e.icon_shown)
+        .map(|e| e.uid)
+        .or(app_icon);
+    for entry in entries.iter_mut() {
+        let Some(reading) = entry.reading.filter(|_| entry.present) else {
+            continue;
+        };
+        if reading.is_low() && !reading.is_charging() {
+            let enabled = config.alerts && config::pref(&prefs, entry.info.id.as_str()).alerts;
+            if enabled && !entry.alerted {
+                let target = if entry.icon_shown {
+                    Some(entry.uid)
+                } else {
+                    fallback
+                };
+                if let Some(uid) = target {
+                    alert(hwnd, uid, &entry.info.name, reading);
+                    entry.alerted = true;
+                }
+            }
+        } else {
+            entry.alerted = false;
+        }
+    }
 }
 
 unsafe fn add_item(menu: HMENU, id: usize, text: &str, flags: u32) {
     AppendMenuW(menu, flags, id, w(text).as_ptr());
 }
+unsafe fn add_devices_submenu(menu: HMENU, devices: &[MenuDevice]) {
+    let devices_menu = CreatePopupMenu();
+    if devices_menu.is_null() {
+        return;
+    }
+    let prefs = lock(&PREFS).clone();
+    if devices.is_empty() {
+        add_item(
+            devices_menu,
+            0,
+            "Nenhum dispositivo compatível detectado",
+            MF_STRING | MF_DISABLED,
+        );
+    }
+    for (index, device) in devices.iter().enumerate() {
+        let submenu = CreatePopupMenu();
+        if submenu.is_null() {
+            continue;
+        }
+        let pref = config::pref(&prefs, &device.id);
+        let disabled = MF_STRING | MF_DISABLED;
+        add_item(
+            submenu,
+            0,
+            &menu_text(&format!(
+                "Estado: {}",
+                status_text(device.present, device.reading)
+            )),
+            disabled,
+        );
+        add_item(
+            submenu,
+            0,
+            &menu_text(&format!("{} {}", device.manufacturer, device.model)),
+            disabled,
+        );
+        add_item(
+            submenu,
+            0,
+            &format!(
+                "Categoria: {} · Conexão: {}",
+                device.category, device.connection
+            ),
+            disabled,
+        );
+        AppendMenuW(submenu, MF_SEPARATOR, 0, null());
+        let base = IDM_DEVICE_BASE + index * IDM_DEVICE_STRIDE;
+        add_item(
+            submenu,
+            base + DEVICE_ACTION_VISIBLE,
+            "Mostrar ícone na área de notificação",
+            MF_STRING | checked(pref.visible),
+        );
+        add_item(
+            submenu,
+            base + DEVICE_ACTION_ALERTS,
+            "Alertas de bateria baixa",
+            MF_STRING | checked(pref.alerts),
+        );
+        AppendMenuW(
+            devices_menu,
+            MF_POPUP,
+            submenu as usize,
+            w(&menu_text(&device.name)).as_ptr(),
+        );
+    }
+    AppendMenuW(
+        menu,
+        MF_POPUP,
+        devices_menu as usize,
+        w("Dispositivos").as_ptr(),
+    );
+}
 unsafe fn popup_menu(hwnd: HWND) {
     hide_panel(hwnd);
     let config = settings();
-    let levels = *LEVELS.lock().unwrap();
+    let devices: Vec<MenuDevice> = lock(&DEVICES)
+        .iter()
+        .take(MAX_MENU_DEVICES)
+        .map(|e| MenuDevice {
+            id: e.info.id.as_str().to_owned(),
+            name: e.info.name.clone(),
+            manufacturer: e.info.manufacturer.clone(),
+            model: e.info.model.clone(),
+            category: e.info.category.label(),
+            connection: e.info.connection.label(),
+            present: e.present,
+            reading: e.reading,
+        })
+        .collect();
     let menu = CreatePopupMenu();
+    if menu.is_null() {
+        return;
+    }
     add_item(menu, 0, APP_NAME, MF_STRING | MF_DISABLED);
-    let headset = levels[0].map_or_else(
-        || "Headset: indisponível".into(),
-        |l| {
-            format!(
-                "Headset: {}%{}",
-                l.percent,
-                if l.charging { " (carregando)" } else { "" }
-            )
-        },
-    );
-    let mouse = levels[1].map_or_else(
-        || "Mouse: indisponível".into(),
-        |l| {
-            format!(
-                "Mouse: {}%{}",
-                l.percent,
-                if l.charging { " (carregando)" } else { "" }
-            )
-        },
-    );
-    add_item(menu, 0, &headset, MF_STRING | MF_DISABLED);
-    add_item(menu, 0, &mouse, MF_STRING | MF_DISABLED);
+    let mut any_present = false;
+    for device in devices.iter().filter(|d| d.present) {
+        any_present = true;
+        add_item(
+            menu,
+            0,
+            &menu_text(&format!(
+                "{}: {}",
+                device.name,
+                status_text(device.present, device.reading)
+            )),
+            MF_STRING | MF_DISABLED,
+        );
+    }
+    if !any_present {
+        add_item(
+            menu,
+            0,
+            "Nenhum dispositivo compatível conectado",
+            MF_STRING | MF_DISABLED,
+        );
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    add_devices_submenu(menu, &devices);
 
     let styles = CreatePopupMenu();
     add_item(
         styles,
         IDM_STYLE_ICON_PERCENT,
         "Ícone + porcentagem",
-        MF_STRING
-            | if config.style == Style::IconPercent {
-                MF_CHECKED
-            } else {
-                0
-            },
+        MF_STRING | checked(config.style == Style::IconPercent),
     );
     add_item(
         styles,
         IDM_STYLE_PERCENT,
         "Somente porcentagem",
-        MF_STRING
-            | if config.style == Style::Percent {
-                MF_CHECKED
-            } else {
-                0
-            },
+        MF_STRING | checked(config.style == Style::Percent),
     );
     add_item(
         styles,
         IDM_STYLE_GAUGE,
         "Ícone com indicador de carga",
-        MF_STRING
-            | if config.style == Style::Gauge {
-                MF_CHECKED
-            } else {
-                0
-            },
+        MF_STRING | checked(config.style == Style::Gauge),
     );
     AppendMenuW(
         menu,
@@ -242,12 +619,7 @@ unsafe fn popup_menu(hwnd: HWND) {
             intervals,
             IDM_INTERVAL_BASE + minutes as usize,
             &label,
-            MF_STRING
-                | if config.interval_minutes == minutes {
-                    MF_CHECKED
-                } else {
-                    0
-                },
+            MF_STRING | checked(config.interval_minutes == minutes),
         );
     }
     AppendMenuW(
@@ -260,24 +632,19 @@ unsafe fn popup_menu(hwnd: HWND) {
         menu,
         IDM_STARTUP,
         "Iniciar com o Windows",
-        MF_STRING
-            | if config.start_with_windows {
-                MF_CHECKED
-            } else {
-                0
-            },
+        MF_STRING | checked(config.start_with_windows),
     );
     add_item(
         menu,
         IDM_ALERTS,
         "Alertas de bateria baixa",
-        MF_STRING | if config.alerts { MF_CHECKED } else { 0 },
+        MF_STRING | checked(config.alerts),
     );
     add_item(
         menu,
         IDM_HOVER_PANEL,
         "Exibir painel de bateria ao passar o mouse",
-        MF_STRING | if config.hover_panel { MF_CHECKED } else { 0 },
+        MF_STRING | checked(config.hover_panel),
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     add_item(menu, IDM_REFRESH, "Atualizar agora", MF_STRING);
@@ -295,11 +662,13 @@ unsafe fn popup_menu(hwnd: HWND) {
         hwnd,
         null(),
     );
+    // Destroys all attached submenus as well.
     DestroyMenu(menu);
-    handle_command(hwnd, command as usize);
+    let ids: Vec<String> = devices.into_iter().map(|d| d.id).collect();
+    handle_command(hwnd, command as usize, &ids);
     PostMessageW(hwnd, WM_NULL, 0, 0);
 }
-unsafe fn handle_command(hwnd: HWND, command: usize) {
+unsafe fn handle_command(hwnd: HWND, command: usize, device_ids: &[String]) {
     let mut config = settings();
     let mut icons_changed = false;
     let mut timer_changed = false;
@@ -325,7 +694,9 @@ unsafe fn handle_command(hwnd: HWND, command: usize) {
         IDM_ALERTS => {
             config.alerts = !config.alerts;
             if !config.alerts {
-                *ALERTED.lock().unwrap() = [false, false];
+                for entry in lock(&DEVICES).iter_mut() {
+                    entry.alerted = false;
+                }
             }
         }
         IDM_HOVER_PANEL => {
@@ -351,32 +722,84 @@ unsafe fn handle_command(hwnd: HWND, command: usize) {
             config.interval_minutes = (value - IDM_INTERVAL_BASE) as u32;
             timer_changed = true;
         }
+        value
+            if (IDM_DEVICE_BASE..IDM_DEVICE_BASE + device_ids.len() * IDM_DEVICE_STRIDE)
+                .contains(&value) =>
+        {
+            let offset = value - IDM_DEVICE_BASE;
+            let id = device_ids[offset / IDM_DEVICE_STRIDE].as_str();
+            match offset % IDM_DEVICE_STRIDE {
+                DEVICE_ACTION_VISIBLE => {
+                    config::update_pref(&mut lock(&PREFS), id, |p| p.visible = !p.visible);
+                }
+                DEVICE_ACTION_ALERTS => {
+                    config::update_pref(&mut lock(&PREFS), id, |p| p.alerts = !p.alerts);
+                    for entry in lock(&DEVICES)
+                        .iter_mut()
+                        .filter(|e| e.info.id.as_str() == id)
+                    {
+                        entry.alerted = false;
+                    }
+                }
+                _ => return,
+            }
+            icons_changed = true;
+        }
         _ => return,
     }
-    *SETTINGS.lock().unwrap() = Some(config);
-    config.save();
+    *lock(&SETTINGS) = Some(config);
+    let prefs = lock(&PREFS).clone();
+    config.save(&prefs);
     if timer_changed {
-        SetTimer(hwnd, 1, interval_ms(config), None);
+        SetTimer(hwnd, TIMER_POLL, interval_ms(config), None);
     }
     if icons_changed {
-        for index in 0..2 {
-            update_icon(hwnd, index, NIM_MODIFY);
-        }
+        sync_icons(hwnd, true);
     }
 }
 
 unsafe fn hide_panel(hwnd: HWND) {
-    KillTimer(hwnd, 2);
-    *HOVER_DEVICE.lock().unwrap() = None;
+    KillTimer(hwnd, TIMER_HOVER);
+    HOVER_UID.store(0, Ordering::Release);
     panel::hide(PANEL.load(Ordering::Acquire) as HWND);
 }
 
-unsafe fn schedule_panel(hwnd: HWND, device: usize) {
+unsafe fn schedule_panel(hwnd: HWND, uid: u32) {
     if !settings().hover_panel || TOOLTIP_FALLBACK.load(Ordering::Acquire) {
         return;
     }
-    *HOVER_DEVICE.lock().unwrap() = Some(device);
-    SetTimer(hwnd, 2, 500, None);
+    HOVER_UID.store(uid, Ordering::Release);
+    SetTimer(hwnd, TIMER_HOVER, HOVER_DELAY_MS, None);
+}
+
+unsafe fn show_hover_panel(hwnd: HWND) {
+    KillTimer(hwnd, TIMER_HOVER);
+    let uid = HOVER_UID.load(Ordering::Acquire);
+    if uid == 0 {
+        return;
+    }
+    let view = lock(&DEVICES)
+        .iter()
+        .find(|e| e.uid == uid && e.icon_shown)
+        .map(|e| panel::View {
+            name: e.info.name.clone(),
+            glyph: e.info.category.glyph(),
+            present: e.present,
+            reading: e.reading,
+            read_at: e.read_at,
+            last_valid: e.last_valid,
+        });
+    let Some(view) = view else {
+        return;
+    };
+    if !panel::show(PANEL.load(Ordering::Acquire) as HWND, hwnd, uid, view) {
+        TOOLTIP_FALLBACK.store(true, Ordering::Release);
+        sync_icons(hwnd, true);
+    }
+}
+
+unsafe fn is_device_uid(uid: u32) -> bool {
+    lock(&DEVICES).iter().any(|e| e.uid == uid && e.icon_shown)
 }
 
 unsafe extern "system" fn window_proc(
@@ -385,70 +808,60 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if message == *TASKBAR_CREATED.lock().unwrap() {
-        update_icons(hwnd, NIM_ADD);
+    let taskbar_created = TASKBAR_CREATED.load(Ordering::Acquire);
+    if taskbar_created != 0 && message == taskbar_created {
+        // Explorer restarted: every icon must be added again.
+        for entry in lock(&DEVICES).iter_mut() {
+            entry.icon_shown = false;
+        }
+        APP_ICON_SHOWN.store(false, Ordering::Release);
+        sync_icons(hwnd, true);
         return 0;
     }
     match message {
         WM_TIMER => {
-            if wparam == 1 {
-                poll(hwnd);
-            } else if wparam == 2 {
-                KillTimer(hwnd, 2);
-                if let Some(device) = *HOVER_DEVICE.lock().unwrap() {
-                    let level = LEVELS.lock().unwrap()[device];
-                    let updated = *LAST_UPDATE.lock().unwrap();
-                    if !panel::show(
-                        PANEL.load(Ordering::Acquire) as HWND,
-                        hwnd,
-                        device,
-                        level,
-                        updated,
-                    ) {
-                        TOOLTIP_FALLBACK.store(true, Ordering::Release);
-                        update_icons(hwnd, NIM_MODIFY);
-                    }
+            match wparam {
+                TIMER_POLL => poll(hwnd),
+                TIMER_HOVER => show_hover_panel(hwnd),
+                TIMER_DEVICE_CHANGE => {
+                    KillTimer(hwnd, TIMER_DEVICE_CHANGE);
+                    poll(hwnd);
                 }
+                _ => {}
             }
             0
         }
         UPDATE => {
-            update_icons(hwnd, NIM_MODIFY);
-            let config = settings();
-            let data = *LEVELS.lock().unwrap();
-            let mut flags = ALERTED.lock().unwrap();
-            for index in 0..2 {
-                match data[index] {
-                    Some(level)
-                        if config.alerts
-                            && level.percent <= 10
-                            && !level.charging
-                            && !flags[index] =>
-                    {
-                        alert(hwnd, index, level);
-                        flags[index] = true;
-                    }
-                    Some(level) if level.percent > 10 || level.charging => flags[index] = false,
-                    _ => {}
-                }
-            }
+            sync_icons(hwnd, true);
+            check_alerts(hwnd);
             0
         }
+        RESCAN => {
+            poll(hwnd);
+            0
+        }
+        WM_DEVICECHANGE => {
+            if wparam == DBT_DEVNODES_CHANGED {
+                SetTimer(hwnd, TIMER_DEVICE_CHANGE, DEVICE_CHANGE_DEBOUNCE_MS, None);
+            }
+            1
+        }
+        WM_POWERBROADCAST => {
+            if wparam == PBT_APMRESUMEAUTOMATIC {
+                SetTimer(hwnd, TIMER_DEVICE_CHANGE, DEVICE_CHANGE_DEBOUNCE_MS, None);
+            }
+            1
+        }
         WM_SETTINGCHANGE | WM_DPICHANGED | WM_DISPLAYCHANGE => {
-            update_icons(hwnd, NIM_MODIFY);
+            sync_icons(hwnd, true);
             0
         }
         TRAY => {
             let event = (lparam as u32) & 0xffff;
-            let id = (lparam as u32) >> 16;
-            let device = match id {
-                1 => Some(0),
-                2 => Some(1),
-                _ => None,
-            };
+            let uid = (lparam as u32) >> 16;
             if event == NIN_POPUPOPEN {
-                if let Some(device) = device {
-                    schedule_panel(hwnd, device);
+                if is_device_uid(uid) {
+                    schedule_panel(hwnd, uid);
                 }
             } else if event == NIN_POPUPCLOSE {
                 hide_panel(hwnd);
@@ -460,11 +873,12 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_DESTROY => {
-            KillTimer(hwnd, 1);
+            KillTimer(hwnd, TIMER_POLL);
+            KillTimer(hwnd, TIMER_DEVICE_CHANGE);
             hide_panel(hwnd);
             let panel = PANEL.swap(0, Ordering::AcqRel) as HWND;
             panel::destroy(panel);
-            delete_icons(hwnd);
+            delete_all_icons(hwnd);
             PostQuitMessage(0);
             0
         }
@@ -503,9 +917,14 @@ fn main() {
             return;
         }
         close_legacy_instance();
-        *SETTINGS.lock().unwrap() = Some(Config::load());
+        let (config, prefs) = Config::load();
+        *lock(&SETTINGS) = Some(config);
+        *lock(&PREFS) = prefs;
         let taskbar_msg = w("TaskbarCreated");
-        *TASKBAR_CREATED.lock().unwrap() = RegisterWindowMessageW(taskbar_msg.as_ptr());
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(taskbar_msg.as_ptr()),
+            Ordering::Release,
+        );
         let instance = GetModuleHandleW(null());
         let class = w(MESSAGE_WINDOW_CLASS);
         let mut window_class: WNDCLASSW = zeroed();
@@ -516,7 +935,7 @@ fn main() {
             CloseHandle(mutex);
             return;
         }
-        // This window is never shown; it only receives shell, timer and application messages.
+        // Hidden top-level window: receives shell, timer, device-change and power messages.
         let window_title = w(APP_NAME);
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -537,8 +956,12 @@ fn main() {
             return;
         }
         PANEL.store(panel::create(instance) as isize, Ordering::Release);
-        update_icons(hwnd, NIM_ADD);
-        SetTimer(hwnd, 1, interval_ms(settings()), None);
+        // Report-free enumeration so connected devices get their icons immediately.
+        if let Some(found) = devices::detect() {
+            apply_presence(&mut lock(&DEVICES), &found);
+        }
+        sync_icons(hwnd, false);
+        SetTimer(hwnd, TIMER_POLL, interval_ms(settings()), None);
         poll(hwnd);
         let mut message: MSG = zeroed();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
@@ -546,5 +969,83 @@ fn main() {
             DispatchMessageW(&message);
         }
         CloseHandle(mutex);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::{Battery, ChargeState};
+
+    fn info(index: usize) -> DeviceInfo {
+        protocols::ALL[index].info().unwrap()
+    }
+    fn reading(percent: u8) -> Reading {
+        Reading {
+            battery: Battery::Exact(percent),
+            charge: ChargeState::Discharging,
+        }
+    }
+
+    #[test]
+    fn legacy_uids_are_preserved_and_dynamic_uids_fit_16_bits() {
+        let mut entries = Vec::new();
+        apply_presence(&mut entries, &[info(0), info(1)]);
+        assert_eq!(entries[0].uid, 1);
+        assert_eq!(entries[1].uid, 2);
+
+        let mut dynamic = info(0);
+        dynamic.id = model::DeviceId::new("generic-test-device").unwrap();
+        dynamic.legacy_uid = Some(1); // already taken: must fall back to a hashed id
+        let uid = assign_uid(&dynamic, &entries);
+        assert!((DYNAMIC_UID_BASE..DYNAMIC_UID_BASE + DYNAMIC_UID_SPAN).contains(&uid));
+        assert!(uid <= 0xffff && uid != APP_ICON_UID);
+        assert_eq!(uid, assign_uid(&dynamic, &entries), "uid must be stable");
+    }
+
+    #[test]
+    fn scan_merge_tracks_presence_and_keeps_last_valid_reading() {
+        let mut entries = Vec::new();
+        let t0 = Instant::now();
+        let first = vec![
+            Detected {
+                info: info(0),
+                reading: Some(reading(48)),
+            },
+            Detected {
+                info: info(1),
+                reading: None,
+            },
+        ];
+        assert!(apply_scan(&mut entries, first.clone(), t0));
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].last_valid.map(|v| v.0), Some(reading(48)));
+        // Identical scan: nothing visible changed.
+        assert!(!apply_scan(&mut entries, first, t0));
+
+        // Headset stops answering, mouse receiver unplugged.
+        let second = vec![Detected {
+            info: info(0),
+            reading: None,
+        }];
+        assert!(apply_scan(&mut entries, second, t0));
+        assert!(entries[0].present && entries[0].reading.is_none());
+        assert_eq!(entries[0].last_valid.map(|v| v.0), Some(reading(48)));
+        assert!(!entries[1].present);
+        assert_eq!(entries[1].uid, 2);
+
+        // Mouse comes back with the same stable tray id.
+        let third = vec![Detected {
+            info: info(1),
+            reading: Some(reading(90)),
+        }];
+        assert!(apply_scan(&mut entries, third, t0));
+        assert!(entries[1].present && !entries[0].present);
+        assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn menu_text_escapes_mnemonics() {
+        assert_eq!(menu_text("A&B"), "A&&B");
     }
 }
